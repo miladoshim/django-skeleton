@@ -1,0 +1,16 @@
+info:
+  name: profile setting
+  type: http
+  seq: 2
+
+http:
+  method: PUT
+  url: "{{baseurlv1}}/accounts/settings/"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

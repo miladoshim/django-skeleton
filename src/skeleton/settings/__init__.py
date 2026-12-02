@@ -1,11 +1,29 @@
+import sys
+
 from decouple import config
-from .common import *
 
-env = config("APP_ENV", default="production")
+_ENV_ALIASES = {
+    "dev": "development",
+    "development": "development",
+    "test": "development",
+    "prod": "production",
+    "production": "production",
+}
 
-if env == "production":
-    from .production import *
-elif env == "development":
-    from .development import *
+_raw = config("APP_ENV", default="development").strip().lower()
+
+if _raw not in _ENV_ALIASES:
+    raise ValueError(
+        f"Invalid APP_ENV={_raw!r}. "
+        f"Expected one of: {', '.join(sorted(_ENV_ALIASES))}"
+    )
+
+ENVIRONMENT = _ENV_ALIASES[_raw]
+
+
+if ENVIRONMENT == "production":
+    from .production import *  
 else:
-    raise ValueError("Invalid APP_ENV")
+    from .development import *
+
+print(f"[django-skeleton] settings: {ENVIRONMENT}", file=sys.stderr)

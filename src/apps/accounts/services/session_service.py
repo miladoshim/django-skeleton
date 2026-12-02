@@ -5,8 +5,6 @@ from apps.accounts.models import UserSession
 
 
 class SessionService:
-    """مدیریت نشست‌های کاربر"""
-
     def __init__(self, user):
         self.user = user
 

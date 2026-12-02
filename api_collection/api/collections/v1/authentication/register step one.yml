@@ -1,0 +1,22 @@
+info:
+  name: register step one
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseurlv1}}auth/register/initiate/"
+  body:
+    type: multipart-form
+    data:
+      - name: mobile
+        type: text
+        value: "09376686366"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

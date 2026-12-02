@@ -257,11 +257,22 @@ class UserMeta(BaseModel):
         blank=True,
         verbose_name="تاریخ مسدود شدن کاربر",
     )
-    unbanned_at = models.DateTimeField(
+    unbanned_at = models.DateTimeField("تاریخ رفع مسدودی", null=True, blank=True,)
+    banned_reason = models.CharField(
         null=True,
         blank=True,
-        verbose_name="تاریخ رفع مسدودی ",
+        verbose_name="دلیل مسدود شدن کاربر",
+        max_length=256,
     )
+    banned_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="banned_users",
+        verbose_name="مسدود شده توسط",
+    )
+
 
 
 class UserSession(BaseModel):

@@ -1,0 +1,28 @@
+info:
+  name: register step two
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseurlv1}}auth/register/verify/"
+  body:
+    type: multipart-form
+    data:
+      - name: mobile
+        type: text
+        value: "09376686365"
+      - name: request_id
+        type: text
+        value: d847efde-40cb-4ada-be3d-efcc2efaddf5
+      - name: code
+        type: text
+        value: "965387"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

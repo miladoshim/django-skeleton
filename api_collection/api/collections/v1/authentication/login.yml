@@ -9,7 +9,7 @@ http:
   body:
     type: multipart-form
     data:
-      - name: identifier
+      - name: mobile
         type: text
         value: "09376686365"
       - name: password

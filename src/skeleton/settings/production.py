@@ -1,53 +1,40 @@
-import os
 import dj_database_url
-from decouple import config
+
 from .common import *
 
+# ============================================================
+# Database
+# ============================================================
 DATABASES = {
     "default": dj_database_url.config(
-        default=os.environ.get("DATABASE_URL", ""),
+        default=config("DATABASE_URL", default=""),
         conn_health_checks=True,
-        engine="django.db.backends.postgresql_psycopg2",
-    ),
+        engine="django.db.backends.postgresql",
+    )
 }
 
+# ============================================================
+# Storage (S3)
+# ============================================================
 STORAGES = {
-    "default": {
-        # "BACKEND": "storages.backends.s3boto3.S3Boto3Storage",
-        "BACKEND": "apps.core.services.storage_service.MediaStorage"
-    },
-    "staticfiles": {
-        "BACKEND": "apps.core.services.storage_service.StaticStorage",
-        # "BACKEND": "storages.backends.s3boto3.S3Boto3Storage",
-    },
-    "import_export": {
-        # "BACKEND": "storages.backends.s3boto3.S3Boto3Storage",
-        "BACKEND": "apps.core.services.storage_service.MediaStorage",
-    },
+    "default": {"BACKEND": "apps.core.services.storage_service.MediaStorage"},
+    "staticfiles": {"BACKEND": "apps.core.services.storage_service.StaticStorage"},
+    "import_export": {"BACKEND": "apps.core.services.storage_service.MediaStorage"},
 }
 
 DEFAULT_PROTOCOL = "https"
 
-AWS_ACCESS_KEY_ID = config(
-    "AWS_ACCESS_KEY_ID",
-    default="553cb5cpotimkser",
-)
-AWS_SECRET_ACCESS_KEY = config(
-    "AWS_SECRET_ACCESS_KEY",
-    default="6f684937-04e3-4e35-9614-a3bb387b8155",
-)
-AWS_STORAGE_BUCKET_NAME = config(
-    "AWS_STORAGE_BUCKET_NAME",
-    default="cocoplbucket",
-)
-AWS_S3_ENDPOINT_URL = config(
-    "AWS_S3_ENDPOINT_URL",
-    default="https://storage.c2.liara.site",
-)
+# ============================================================
+# AWS S3 (production — فقط از env)
+# ============================================================
+AWS_ACCESS_KEY_ID = config("AWS_ACCESS_KEY_ID")
+AWS_SECRET_ACCESS_KEY = config("AWS_SECRET_ACCESS_KEY")
+AWS_STORAGE_BUCKET_NAME = config("AWS_STORAGE_BUCKET_NAME")
+AWS_S3_ENDPOINT_URL = config("AWS_S3_ENDPOINT_URL")
 AWS_S3_REGION_NAME = config("AWS_S3_REGION_NAME", default="us-east-1")
 AWS_LOCATION = "uploads"
 AWS_STATIC_LOCATION = "static"
-AWS_S3_CUSTOM_DOMAIN = "storage.skeleton.ir"
+AWS_S3_CUSTOM_DOMAIN = config("AWS_S3_CUSTOM_DOMAIN", default="")
 AWS_S3_USE_SSL = True
 AWS_S3_VERIFY = True
 AWS_S3_CHECK_BUCKET = False
@@ -59,43 +46,61 @@ AWS_DEFAULT_ACL = "public-read"
 STATIC_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/{AWS_STATIC_LOCATION}/"
 MEDIA_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/{AWS_LOCATION}/"
 
-SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
-SESSION_COOKIE_SAMESITE = "Lax"
+# ============================================================
+# Security
+# ============================================================
 SECURE_SSL_REDIRECT = True
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_HSTS_SECONDS = 31536000
+SECURE_HSTS_PRELOAD = True
+SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+SECURE_CONTENT_TYPE_NOSNIFF = True
+
+SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
 SESSION_COOKIE_SECURE = True
-X_FRAME_OPTIONS = "DENY"
+SESSION_COOKIE_SAMESITE = "Lax"
+
 CSRF_COOKIE_SECURE = True
 CSRF_COOKIE_HTTPONLY = False
 CSRF_COOKIE_SAMESITE = "Lax"
-CSRF_COOKIE_DOMAIN = ".skeleton.ir"
+CSRF_COOKIE_DOMAIN = config("CSRF_COOKIE_DOMAIN", default=".skeleton.ir")
 CSRF_USE_SESSIONS = False
-SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-CORS_PREFLIGHT_MAX_AGE = 86400  # 24 ساعت
 
-CSRF_TRUSTED_ORIGINS = [
-    "http://skeleton.ir",
-    "https://skeleton.ir",
-    "https://*.skeleton.ir",
-]
+CSRF_TRUSTED_ORIGINS = config(
+    "CSRF_TRUSTED_ORIGINS",
+    cast=lambda v: [s.strip() for s in v.split(",")],
+    default="http://skeleton.ir,https://skeleton.ir,https://*.skeleton.ir",
+)
 
-WHITENOISE_USE_HTTPS = True
+X_FRAME_OPTIONS = "DENY"
+CORS_PREFLIGHT_MAX_AGE = 86400
+CORS_ALLOWED_ORIGINS = config(
+    "CORS_ALLOWED_ORIGINS",
+    cast=lambda v: [s.strip() for s in v.split(",")],
+    default="http://skeleton.ir,https://skeleton.ir,https://*.skeleton.ir",
+)
 
+# ============================================================
+# Email (SMTP)
+# ============================================================
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-EMAIL_PORT = config("MAIL_PORT", cast=int, default=556)
+EMAIL_HOST = config("MAIL_HOST", default="")
+EMAIL_PORT = config("MAIL_PORT", cast=int, default=587)
 EMAIL_HOST_USER = config("MAIL_USER", default="")
 EMAIL_HOST_PASSWORD = config("MAIL_PASSWORD", default="")
-EMAIL_USE_TLS = False
-EMAIL_USE_SSL = True
+EMAIL_USE_TLS = True
+EMAIL_USE_SSL = False
 
-
+# ============================================================
+# Cache (Redis)
+# ============================================================
 CACHES = {
     "default": {
         "BACKEND": "django_redis.cache.RedisCache",
-        "LOCATION": config("REDIS_URL", default=""),
+        "LOCATION": config("REDIS_URL"),
         "OPTIONS": {
             "CLIENT_CLASS": "django_redis.client.DefaultClient",
             "COMPRESSOR": "django_redis.compressors.zlib.ZlibCompressor",
-            # "SERIALIZER": "django_redis.serializers.json.JSONSerializer",
             "IGNORE_EXCEPTIONS": True,
             "SOCKET_CONNECT_TIMEOUT": 5,
             "SOCKET_TIMEOUT": 5,
@@ -109,35 +114,41 @@ CACHES = {
     },
     "select2": {
         "BACKEND": "django_redis.cache.RedisCache",
-        "LOCATION": config("SELECT2_CACHE_URL", default=""),
-        "OPTIONS": {
-            "CLIENT_CLASS": "django_redis.client.DefaultClient",
-        },
+        "LOCATION": config("SELECT2_CACHE_URL", default=config("REDIS_URL")),
+        "OPTIONS": {"CLIENT_CLASS": "django_redis.client.DefaultClient"},
         "KEY_PREFIX": "skeleton_select2_",
     },
     "admin_interface": {
         "BACKEND": "django_redis.cache.RedisCache",
-        "LOCATION": config("REDIS_URL", default=""),
+        "LOCATION": config("REDIS_URL"),
         "TIMEOUT": 60 * 5,
         "KEY_PREFIX": "skeleton_admin_interface_",
     },
 }
 
+# ============================================================
+# Channels (Redis)
+# ============================================================
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {"hosts": [config("REDIS_URL")]},
+    },
+}
 
-# Celery Configuration Options Start
+# ============================================================
+# Celery
+# ============================================================
+CELERY_BROKER_URL = config("CELERY_BROKER_URL")
 
-CELERY_CACHE_BACKEND = "default"
-CELERY_BROKER_URL = config("CELERY_BROKER_URL", default="")
-CELERY_TASK_DEFAULT_QUEUE = "default"
-
-# Celery Configuration Options End
-
-
-CACHEOPS_REDIS = "redis://:Iei608rSW7HyqMv3g3U665Ah@cocoredis:6379/0"
+# ============================================================
+# CacheOps (اختیاری — اگر django-cacheops نصب باشد)
+# ============================================================
+CACHEOPS_REDIS = config("CACHEOPS_REDIS", default=config("REDIS_URL", default=""))
 CACHEOPS_ENABLED = True
 
-CORS_ALLOWED_ORIGINS = [
-    "http://skeleton.ir",
-    "https://skeleton.ir",
-    "https://*.skeleton.ir",
-]
+# ============================================================
+# Whitenoise در prod از S3 استفاده می‌کنیم، پس نیازی به finders نیست
+# ============================================================
+WHITENOISE_USE_FINDERS = False
+WHITENOISE_AUTOREFRESH = False
