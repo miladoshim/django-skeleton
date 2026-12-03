@@ -1,4 +1,4 @@
-from import_export.resources import Resource as ImportExportResource
+from import_export.resources import Resource as ImportExportResource, ModelResource
 from .models import Post, Category
 
 

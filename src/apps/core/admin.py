@@ -1,20 +1,7 @@
-import zipfile
-from io import BytesIO
-from django import forms
-from urllib.parse import quote
+
 from django.db import models
-from django.contrib import admin, messages
-from django.http import HttpResponse
-from django.contrib.contenttypes.models import ContentType
-from django.contrib.contenttypes.admin import GenericStackedInline
-from django.http import JsonResponse
-from django.utils.html import format_html
-from django.urls import path, reverse
-from django.views.decorators.http import require_GET
+from django.contrib import admin
 from image_uploader_widget.widgets import ImageUploaderWidget
-from import_export.admin import ImportExportModelAdmin
-from .models import Banner, TopBarTimerMessage, Testimonial, QRCode, QRCodeable
-from .forms import TestimonialAdminForm
 
 
 class BaseAdminMixin(admin.ModelAdmin):

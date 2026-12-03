@@ -4,7 +4,7 @@ from iranian_cities.models import Province, City
 from rest_framework.exceptions import Throttled
 from rest_framework import serializers
 from ..services.comment_service import CommentService
-from ..models import Comment, Testimonial
+from ..models import Comment
 
 
 class ProvinceSerializer(serializers.ModelSerializer):

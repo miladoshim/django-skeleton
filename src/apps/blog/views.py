@@ -9,7 +9,7 @@ from django.views.generic import DetailView, FormView, ListView
 from django.contrib.auth.mixins import LoginRequiredMixin
 from hitcount.models import HitCount
 from hitcount.views import HitCountDetailView, HitCountMixin
-from utils.enums import PublishStatusChoice
+from apps.core.constants import PublishStatusChoice
 from .forms import CommentCreateForm
 from .models import Category, Post
 

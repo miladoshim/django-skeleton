@@ -6,7 +6,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from apps.core.services.comment_service import CommentService
 from apps.core.api.serializers import CommentSerializer
-from apps.accounts.services.bookmark_services import BookmarkService
+from apps.accounts.services.bookmark_service import BookmarkService
 from .serializers import (
     CategorySerializer,
     PostDetailSerializer,

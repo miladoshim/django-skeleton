@@ -1,56 +1,36 @@
 import datetime
-import re
-import time
 import uuid
 import logging
-from django.contrib.auth import authenticate, login, logout
-from django.core.cache import cache
+from django.contrib.auth import login
+from django.contrib.auth import logout as django_logout
 from django.shortcuts import redirect, render
 from django.conf import settings
 from django.urls import reverse, reverse_lazy
-from django.utils.decorators import method_decorator
-from django.views.decorators.http import require_POST
-from django.views.decorators.csrf import csrf_protect
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.views import View
 from django.contrib import messages
-from django.db import transaction
-from django.views.generic import FormView, TemplateView
-from django.core.exceptions import ValidationError
-from django.contrib.auth.views import (
-    PasswordChangeView as BasePasswordChangeView,
-)
-from django.utils.encoding import force_bytes, force_str
-from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
-from django.contrib.auth.views import (
-    PasswordResetView as BasePasswordResetView,
-)
-from django.contrib.auth.tokens import default_token_generator
-from django.core.mail import send_mail
-from django.contrib.sites.shortcuts import get_current_site
-from celery.result import AsyncResult
+from django.views.generic import FormView
+from django.views.generic.edit import BaseFormView
+from django.utils.http import url_has_allowed_host_and_scheme
 from apps.accounts.forms import (
     ClassicLoginForm,
-    ForgotPasswordForm,
-    ForgotPasswordResetForm,
-    ResetPasswordMobileForm,
     UserEmailRegisterForm,
     UserOtpCompleteForm,
     UserOtpForm,
     UserOtpVerifyForm,
+    UserLoginForm,
+    ResetPasswordMobileForm,
 )
-from apps.accounts.services.auth_service2 import AuthService
+from apps.accounts.services.auth_service import AuthService
 from apps.accounts.services.social_auth_service import SocialAuthService
-from apps.accounts.tasks import send_otp_password
-from apps.accounts.models import OtpChannel, OtpRequest, SocialAccount, User
-from utils.decorators import anonymous_required
-from utils.mixins import IsUnAuthenticatedMixin
-from utils.validators import validate_password_strength
+from apps.accounts.models import SocialAccount
+from utils.helpers import get_client_ip
+from ..mixins import AnonymousRequiredMixin
 
 logger = logging.getLogger(__name__)
 
 
-class UserClassicRegisterView(IsUnAuthenticatedMixin, FormView):
+class UserClassicRegisterView(AnonymousRequiredMixin, FormView):
     template_name = "registration/register.html"
     form_class = UserEmailRegisterForm
     success_url = reverse_lazy("apps.accounts:login_classic")
@@ -110,158 +90,7 @@ class EmailVerificationView(View):
         return redirect(self.success_url)
 
 
-class UserOTPRegisterRequestView(TemplateView):
-    template_name = "registration/otp_request.html"
-
-
-class UserOTPRegisterVerifyView(TemplateView):
-    template_name = "registration/otp_verify.html"
-
-
-@method_decorator(anonymous_required("apps.pages:home_view"), name="dispatch")
-class UserRegisterOtpView(View):
-    template_name = "registration/register_otp.html"
-    form_class = UserOtpForm
-
-    def get(self, request):
-        form = self.form_class()
-        return render(request, self.template_name, {"form": form})
-
-    @transaction.atomic
-    def post(self, request):
-        form = self.form_class(request.POST)
-
-        if not form.is_valid():
-            for error in form.errors.values():
-                messages.error(request, error)
-            return render(request, self.template_name, {"form": form})
-
-        mobile = form.cleaned_data["mobile"]
-
-        if User.objects.filter(mobile=mobile).exists():
-            messages.error(request, "این شماره قبلاً ثبت‌نام کرده است. لطفا وارد شوید.")
-            return redirect("apps.accounts:login_classic")
-
-        user, _ = User.objects.update_or_create(mobile=mobile)
-
-        otp = OtpRequest.objects.generate_otp(
-            {
-                "channel": OtpChannel.MOBILE,
-                "receiver": mobile,
-            }
-        )
-
-        try:
-            task = send_otp_password.apply_async(
-                kwargs={"receiver": mobile, "otp": otp.password}
-            )
-
-            if task.status in ["PENDING", "SUCCESS"]:
-                messages.success(request, "کد یکبار مصرف برای شما ارسال شد.")
-                return redirect(
-                    "apps.accounts:register_otp_verify_view",
-                    mobile=mobile,
-                    reqid=otp.request_id,
-                    # kwargs={"mobile": mobile, "reqid": otp.request_id},
-                )
-            else:
-                messages.error(
-                    request, "خطا در ارسال کد یکبار مصرف. لطفا دوباره تلاش کنید."
-                )
-
-        except Exception as e:
-            messages.error(request, f"خطا در ارسال کد: {str(e)}")
-
-        return render(request, self.template_name, {"form": form})
-
-
-class UserRegisterOtpVerifyView(View):
-    template_name = "registration/register_otp_verify.html"
-    form_class = UserOtpVerifyForm
-
-    def get(self, request, mobile, reqid):
-        if not OtpRequest.objects.filter(receiver=mobile).exists():
-            messages.error(request, "شماره پیدا نشد.")
-            return redirect("apps.accounts:register_otp_view")
-
-        return self._render(request, mobile, reqid, self.form_class())
-
-    def post(self, request, mobile, reqid):
-        form = self.form_class(request.POST)
-
-        if form.is_valid() and OtpRequest.objects.is_valid(
-            receiver=mobile,
-            request_id=reqid,
-            password=form.cleaned_data["code"],
-        ):
-            messages.success(request, "کد تایید شد.")
-            return redirect(
-                "apps.accounts:register_otp_complete_view",
-                mobile=mobile,
-                reqid=reqid,
-            )
-
-        messages.error(request, "کد صحیح نیست.")
-        return self._render(request, mobile, reqid, form)
-
-    def _render(self, request, mobile, reqid, form):
-        return render(
-            request,
-            self.template_name,
-            {
-                "form": form,
-                "mobile": mobile,
-                "request_id": reqid,
-            },
-        )
-
-
-class UserRegisterOtpCompleteView(View):
-    template_name = "registration/register_otp_complete.html"
-    form_class = UserOtpCompleteForm
-
-    def get(self, request, mobile, reqid):
-        return render(
-            request,
-            self.template_name,
-            {
-                "form": self.form_class(),
-                "mobile": mobile,
-                "request_id": reqid,
-            },
-        )
-
-    @transaction.atomic
-    def post(self, request):
-        form = self.form_class(request.POST)
-
-        if not form.is_valid():
-            for error in form.errors.values():
-                messages.error(request, error)
-            return render(request, self.template_name, {"form": form})
-
-        user = User.objects.filter(mobile=form.cleaned_data["receiver"]).first()
-
-        if not user:
-            messages.error(request, "شماره موبایل پیدا نشد.")
-            return redirect("apps.accounts:register_otp_view")
-
-        user.first_name = form.cleaned_data["first_name"]
-        user.last_name = form.cleaned_data["last_name"]
-        user.is_active = True
-        user.set_password(form.cleaned_data["password"])
-        user.save()
-        user.meta.mobile_verified_at = datetime.datetime.now()
-        user.meta.save()
-
-        OtpRequest.objects.filter(request_id=form.cleaned_data["request_id"]).delete()
-
-        messages.success(request, "ثبت‌نام موفق بود.")
-
-        return redirect("apps.accounts:login_classic")
-
-
-class UserLoginView(IsUnAuthenticatedMixin, FormView):
+class UserClassicLoginView(AnonymousRequiredMixin, FormView):
     template_name = "registration/login.html"
     success_url = reverse_lazy("apps.pages:home_view")
     form_class = ClassicLoginForm
@@ -302,275 +131,260 @@ class UserLoginView(IsUnAuthenticatedMixin, FormView):
         return super().form_invalid(form)
 
 
-class UserLogoutView(LoginRequiredMixin, View):
-    login_url = "apps.accounts:login_classic"
-    success_url = reverse_lazy("apps.pages:home_view")
-
-    @method_decorator(csrf_protect)
-    @method_decorator(require_POST)
-    def post(self, request):
-        service = AuthService(request=self.request)
-        result = service.logout()
-        if result["success"]:
-            messages.success(self.request, result["message"])
-            return redirect(self.success_url)
-        messages.error(self.request, result["error"])
-        return redirect(self.success_url)
-
-
-class ForgotPasswordView(IsUnAuthenticatedMixin, FormView):
-    template_name = "registration/forgot_password.html"
-    form_class = ForgotPasswordForm
-
-    def form_valid(self, form):
-        identifier = form.cleaned_data.get("identifier")
-        result = AuthService(request=self.request).forgot_password(
-            identifier=identifier
-        )
-        if result["success"]:
-            messages.success(self.request, result["message"])
-            return redirect(reverse(result["redirect_url"], args=[result['reqid']]))
-        
-        messages.error(self.request, result["message"])
-        return redirect(reverse("apps.accounts:password_forgot_view"))
-
-    def form_invalid(self, form):
-        for error in form.non_field_errors():
-            messages.error(self.request, error)
-
-        for field, errors in form.errors.items():
-            for error in errors:
-                messages.error(self.request, error)
-
-        return self.render_to_response(self.get_context_data(form=form))
-
-class ForgotPasswordDoneView(View):
-    template_name = "registration/forgot_password_done.html"
+class RegisterOTPView(AnonymousRequiredMixin, BaseFormView):
+    template_name = "registration/register_otp.html"
+    form_class = UserOtpForm
 
     def get(self, request):
-        return render(request, self.template_name)
+        return self.render(request, self.form_class())
+
+    def post(self, request):
+        form = self.form_class(request.POST)
+        if not form.is_valid():
+            return self.handle_invalid_form(request, form)
+
+        ok, msg, data = AuthService().initiate_registration(
+            mobile=form.cleaned_data["mobile"],
+            ip_address=get_client_ip(request),
+        )
+        if not ok:
+            messages.error(request, msg)
+            return self.render(request, form)
+
+        request.session["reg_mobile"] = form.cleaned_data["mobile"]
+        request.session["reg_request_id"] = data["request_id"]
+
+        messages.success(request, msg)
+        return redirect(
+            "apps.accounts:register_otp_verify_view",
+            mobile=form.cleaned_data["mobile"],
+            reqid=data["request_id"],
+        )
 
 
-class PasswordResetConfirmView(FormView):
-    template_name = "registration/password_reset_confirm.html"
-    form_class = ForgotPasswordResetForm
-    success_url = reverse_lazy("apps.accounts:login_classic")
+class RegisterOTPVerifyView(AnonymousRequiredMixin, BaseFormView):
+    template_name = "registration/register_otp_verify.html"
+    form_class = UserOtpVerifyForm
 
     def dispatch(self, request, *args, **kwargs):
-        self.uid, self.token = kwargs.get("uid"), kwargs.get("token")
+        if (
+            "reg_mobile" not in request.session
+            or "reg_request_id" not in request.session
+        ):
+            messages.error(request, "لطفاً از مرحله اول شروع کنید.")
+            return redirect("apps.accounts:register_view")
+        return super().dispatch(request, *args, **kwargs)
 
-        if self.uid:
-            result = AuthService(request=request).reset_password_confirm(
-                self.uid, self.token
+    def get(self, request, mobile, reqid):
+        return self.render(request, self.form_class(), mobile=mobile, request_id=reqid)
+
+    def post(self, request, mobile, reqid):
+        if request.session.get("reg_mobile") != mobile:
+            messages.error(request, "اطلاعات نامعتبر است.")
+            return redirect("apps.accounts:register_view")
+
+        form = self.form_class(request.POST)
+        if not form.is_valid():
+            return self.handle_invalid_form(
+                request,
+                form,
+                mobile=mobile,
+                request_id=reqid,
             )
-            if not result["success"]:
-                messages.error(request, result["error"])
-                return redirect("apps.accounts:password_forgot_view")
-            request.session["reset_user_id"] = force_str(
-                urlsafe_base64_decode(self.uid)
-            )
 
-            return super().dispatch(request, *args, **kwargs)
+        request_id = request.session.get("reg_request_id")
+        if not request_id:
+            messages.error(request, "لطفاً از مرحله اول شروع کنید.")
+            return redirect("apps.accounts:register_view")
 
-    def form_valid(self, form):
-        user_id = self.request.session.get("reset_user_id")
-        if not user_id:
-            return redirect("apps.accounts:password_forgot_view")
-
-        result = AuthService(request=self.request).reset_password_confirm(
-            self.uid, self.token, form.cleaned_data["password"]
+        ok, msg = AuthService().verify_registration(
+            mobile=mobile,
+            code=form.cleaned_data["code"],
+            request_id=request_id,
         )
+        if not ok:
+            messages.error(request, msg)
+            return self.render(request, form, mobile=mobile, request_id=reqid)
 
-        if result["success"]:
-            self.request.session.pop("reset_user_id", None)
-            messages.success(self.request, result["message"])
-            return super().form_valid(form)
-
-        messages.error(self.request, result["error"])
-        return self.form_invalid(form)
-
-    def form_invalid(self, form):
-        for error in form.errors.values():
-            messages.error(self.request, error)
-            return super().form_invalid(form)
-
-    def _get_user(self, uid):
-        try:
-            return User.objects.get(pk=force_str(urlsafe_base64_decode(uid)))
-        except:
-            return None
-
-
-class PasswordResetMobileConfirmView(FormView):
-    template_name = "registration/forgot_password_mobile_verify.html"
-    form_class = ResetPasswordMobileForm
-    success_url = reverse_lazy("apps.accounts:login_view")
-
-    def get_initial(self):
-        return {
-            "mobile": self.request.session.get("reset_mobile"),
-            "reqid": self.request.session.get("reset_reqid"),
-        }
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context["mobile"] = self.request.session.get("reset_mobile")
-        context["reqid"] = self.request.session.get("reset_reqid")
-        return context
-
-    def form_valid(self, form):
-        mobile = form.cleaned_data["mobile"]
-        reqid = form.cleaned_data["reqid"]
-        code = form.cleaned_data["code"]
-        new_password = form.cleaned_data["password"]
-
-        result = AuthService().verify_otp_and_reset_password(
+        request.session["reg_code"] = form.cleaned_data["code"]
+        messages.success(request, msg)
+        return redirect(
+            "apps.accounts:register_otp_complete_view",
             mobile=mobile,
             reqid=reqid,
-            otp_code=code,
-            new_password=new_password,
         )
 
-        if result["success"]:
-            self.request.session.pop("reset_mobile", None)
-            self.request.session.pop("reset_reqid", None)
 
-            messages.success(self.request, result["message"])
-            return super().form_valid(form)
+class RegisterOTPCompleteView(AnonymousRequiredMixin, BaseFormView):
+    template_name = "registration/register_otp_complete.html"
+    form_class = UserOtpCompleteForm
 
-        messages.error(self.request, result["error"])
-        return self.form_invalid(form)
-    
-    def form_invalid(self, form):
-        for error in form.non_field_errors():
-            messages.error(self.request, error)
+    def dispatch(self, request, *args, **kwargs):
+        required = ("reg_mobile", "reg_request_id", "reg_code")
+        if not all(k in request.session for k in required):
+            messages.error(request, "لطفاً از مرحله اول شروع کنید.")
+            return redirect("apps.accounts:register_view")
+        return super().dispatch(request, *args, **kwargs)
 
-        for field, errors in form.errors.items():
-            for error in errors:
-                messages.error(self.request, error)
+    def get(self, request, mobile, reqid):
+        form = self.form_class(initial={"code": request.session["reg_code"]})
+        return self.render(request, form, mobile=mobile, request_id=reqid)
 
-        return self.render_to_response(self.get_context_data(form=form))
+    def post(self, request, mobile, reqid):
+        if request.session.get("reg_mobile") != mobile:
+            messages.error(request, "اطلاعات نامعتبر است.")
+            return redirect("apps.accounts:register_view")
 
-
-class ForgotPasswordMobileVerifyView(View):
-
-    template_name = "registration/forgot_mobile_verify.html"
-
-    def get(self, request):
-        mobile = request.session.get("reset_mobile")
-
-        if not mobile:
-            messages.error(request, "لطفا ابتدا شماره موبایل را وارد کنید")
-            return redirect("apps.accounts:password_forgot_view")
-
-        return render(request, self.template_name, {"mobile": mobile})
-
-    def post(self, request):
-        mobile = request.session.get("reset_mobile")
-        otp_code = request.POST.get("otp", "").strip()
-
-        if not mobile:
-            messages.error(request, "لطفا ابتدا شماره موبایل را وارد کنید")
-            return redirect("apps.accounts:password_forgot_view")
-
-        if not otp_code or len(otp_code) != 6:
-            messages.error(request, "کد باید ۶ رقم باشد")
-            return render(request, self.template_name)
-
-        saved_otp = cache.get(f"otp_{mobile}")
-
-        if saved_otp == otp_code:
-            user = User.objects.filter(mobile=mobile).first()
-
-            if not user:
-                messages.error(request, "کاربر یافت نشد")
-                return redirect("apps.accounts:password_forgot_view")
-
-            cache.delete(f"otp_{mobile}")
-
-            request.session["reset_user_id"] = str(user.id)
-            request.session.pop("reset_mobile", None)
-
-            return redirect("apps.accounts:password_forgot_mobile_reset_view")
-
-        messages.error(request, "کد وارد شده اشتباه است")
-        return render(request, self.template_name)
-
-
-class ForgotPasswordMobileResetView(View):
-    template_name = "registration/forgot_mobile_reset.html"
-
-    def get(self, request):
-        if not request.session.get("reset_user_id"):
-            messages.error(request, "لطفا ابتدا کد را تایید کنید")
-            return redirect("apps.accounts:password_forgot_view")
-
-        return render(request, self.template_name)
-
-    def post(self, request):
-        user_id = request.session.get("reset_user_id")
-
-        if not user_id:
-            messages.error(request, "لطفا ابتدا کد را تایید کنید")
-            return redirect("apps.accounts:password_forgot_view")
-
-        password = request.POST.get("password", "")
-        confirm_password = request.POST.get("confirm_password", "")
-
-        if password != confirm_password:
-            messages.error(request, "رمزهای عبور یکسان نیستند")
-            return render(request, self.template_name)
-
-        try:
-            validate_password_strength(password)
-        except ValidationError as e:
-            for error in e.messages:
-                messages.error(request, error)
-            return render(request, self.template_name)
-
-        try:
-            user = User.objects.get(id=user_id)
-            user.set_password(password)
-            user.save()
-
-            request.session.pop("reset_user_id", None)
-
-            messages.success(
-                request, "رمز عبور شما با موفقیت تغییر کرد. لطفا وارد شوید."
+        form = self.form_class(request.POST)
+        if not form.is_valid():
+            return self.handle_invalid_form(
+                request,
+                form,
+                mobile=mobile,
+                request_id=reqid,
             )
-            return redirect("apps.accounts:login_classic")
 
-        except User.DoesNotExist:
-            messages.error(request, "کاربر یافت نشد")
-            request.session.pop("reset_user_id", None)
-            return redirect("apps.accounts:password_forgot_view")
+        code = request.session.get("reg_code")
+        if not code:
+            messages.error(request, "کد تأیید یافت نشد. لطفاً از مرحله اول شروع کنید.")
+            return redirect("apps.accounts:register_view")
+
+        ok, msg, _ = AuthService().complete_registration(
+            mobile=mobile,
+            request_id=request.session["reg_request_id"],
+            code=code,
+            first_name=form.cleaned_data["first_name"],
+            last_name=form.cleaned_data["last_name"],
+            password=form.cleaned_data["password"],
+        )
+        if not ok:
+            messages.error(request, msg)
+            return self.render(request, form, mobile=mobile, request_id=reqid)
+
+        for key in ("reg_mobile", "reg_request_id", "reg_code"):
+            request.session.pop(key, None)
+
+            messages.success(request, msg)
+            return redirect("apps.accounts:login_view")
 
 
-class ResendOtpView(View):
-    """ارسال مجدد کد"""
+class LoginView(AnonymousRequiredMixin, BaseFormView):
+    template_name = "registration/login.html"
+    form_class = UserLoginForm
+    default_success_url = reverse_lazy("apps.accounts:dashboard_index")
 
     def get(self, request):
-        mobile = request.session.get("reset_mobile")
+        return self.render(request, self.form_class())
 
-        if not mobile:
-            return redirect("apps.accounts:password_forgot_view")
+    def post(self, request):
+        form = self.form_class(request.POST)
+        if not form.is_valid():
+            return self.handle_invalid_form(request, form)
 
-        # محدودیت ارسال مجدد (هر 60 ثانیه)
-        last_sent = cache.get(f"otp_sent_{mobile}")
-        if last_sent and time.time() - last_sent < 60:
-            messages.error(request, "لطفا 60 ثانیه صبر کنید.")
-            return redirect("apps.accounts:password_forgot_mobile_verify_view")
+        ok, msg, _ = AuthService().login(
+            request=request,
+            mobile=form.cleaned_data["mobile"],
+            password=form.cleaned_data["password"],
+        )
+        if not ok:
+            messages.error(request, msg)
+            return self.render(request, form)
 
-        # ساخت کد جدید
-        otp = str(random.randint(100000, 999999))
-        cache.set(f"otp_{mobile}", otp, timeout=300)
-        cache.set(f"otp_sent_{mobile}", time.time(), timeout=60)
+        request.session.set_expiry(60 * 60 * 24 * 30)
+        messages.success(request, msg)
+        return redirect(self._safe_next(request) or self.default_success_url)
 
-        # ارسال SMS
-        # Kavenegar.send_otp(receptor=mobile, otp=otp)
+    def _safe_next(self, request):
+        next_url = request.POST.get("next") or request.GET.get("next")
+        if next_url and url_has_allowed_host_and_scheme(
+            url=next_url,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            return next_url
+        return None
 
-        messages.success(request, "کد جدید ارسال شد")
-        return redirect("apps.accounts:password_forgot_mobile_verify_view")
+
+class LogoutView(View):
+    def post(self, request):
+        if request.user.is_authenticated:
+            AuthService().logout(request, request.user)
+            django_logout(request)
+            messages.success(request, "با موفقیت خارج شدید.")
+            return redirect("apps.accounts:login_view")
+
+
+class ForgotPasswordMobileView(AnonymousRequiredMixin, BaseFormView):
+    template_name = "registration/forgot_mobile.html"
+    form_class = UserOtpForm
+
+    def get(self, request):
+        return self.render(request, self.form_class())
+
+    def post(self, request):
+        form = self.form_class(request.POST)
+        if not form.is_valid():
+            return self.handle_invalid_form(request, form)
+
+        ok, msg, data = AuthService().initiate_password_reset(
+            mobile=form.cleaned_data["mobile"],
+            ip_address=get_client_ip(request),
+        )
+        if not ok:
+            messages.error(request, msg)
+            return self.render(request, form)
+
+        request.session["reset_mobile"] = form.cleaned_data["mobile"]
+        request.session["reset_request_id"] = data["request_id"]
+
+        messages.success(request, msg)
+        return redirect(
+            "apps.accounts:forgot_password_reset_view",
+            mobile=form.cleaned_data["mobile"],
+            reqid=data["request_id"],
+        )
+
+
+class ForgotPasswordMobileResetView(AnonymousRequiredMixin, BaseFormView):
+    template_name = "registration/forgot_mobile_reset.html"
+    form_class = ResetPasswordMobileForm
+
+    def dispatch(self, request, *args, **kwargs):
+        if (
+            "reset_mobile" not in request.session
+            or "reset_request_id" not in request.session
+        ):
+            messages.error(request, "لطفاً از مرحله اول شروع کنید.")
+            return redirect("apps.accounts:forgot_password_view")
+        return super().dispatch(request, *args, **kwargs)
+
+    def get(self, request):
+        return self.render(
+            request, self.form_class(), mobile=request.session["reset_mobile"]
+        )
+
+    def post(self, request):
+        form = self.form_class(request.POST)
+        if not form.is_valid():
+            return self.handle_invalid_form(
+                request, form, mobile=request.session["reset_mobile"]
+            )
+
+        ok, msg, _ = AuthService().reset_password(
+            mobile=request.session["reset_mobile"],
+            request_id=request.session["reset_request_id"],
+            code=form.cleaned_data["code"],
+            new_password=form.cleaned_data["password"],
+        )
+        if not ok:
+            messages.error(request, msg)
+            return self.render(request, form, mobile=request.session["reset_mobile"])
+
+        for key in ("reset_mobile", "reset_request_id"):
+            request.session.pop(key, None)
+
+        messages.success(request, msg)
+        return redirect("apps.accounts:login_view")
 
 
 def get_authorize_url(provider):

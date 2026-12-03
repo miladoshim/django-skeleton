@@ -1,9 +1,7 @@
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.generics import (
-    RetrieveAPIView,
-    UpdateAPIView,
-    GenericAPIView,
+    RetrieveAPIView
 )
 from rest_framework.permissions import (
     IsAuthenticated,
@@ -13,13 +11,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from apps.accounts.models import User
 from apps.accounts.api.serializers import (
-    UserChangePasswordSerializer,
     UserSerializer,
 )
 from apps.accounts.services.follow_service import FollowService
 from apps.accounts.services.session_service import SessionService
 from apps.api.renderers import CommonRenderer
-from apps.financial.services.wallet_service import WalletService
 
 
 class UserProfileAPIView(RetrieveAPIView):
@@ -32,114 +28,114 @@ class UserProfileAPIView(RetrieveAPIView):
 
 
 
-@extend_schema(exclude=True)
-class ProfileUpdateAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+# @extend_schema(exclude=True)
+# class ProfileUpdateAPIView(APIView):
+#     permission_classes = [IsAuthenticated]
 
-    def patch(self, request):
-        serializer = ProfileUpdateSerializer(
-            data=request.data,
-            context={"user": request.user},
-        )
-        serializer.is_valid(raise_exception=True)
-        d = serializer.validated_data
+#     def patch(self, request):
+#         serializer = ProfileUpdateSerializer(
+#             data=request.data,
+#             context={"user": request.user},
+#         )
+#         serializer.is_valid(raise_exception=True)
+#         d = serializer.validated_data
 
-        result = AccountService().update_profile(
-            request.user,
-            first_name=d["first_name"],
-            last_name=d["last_name"],
-            bio=d.get("bio", ""),
-            avatar=d.get("avatar"),
-            email=d.get("email"),
-            mobile=d.get("mobile"),
-            gender=d.get("gender"),
-            site=d.get("site", ""),
-            instagram=d.get("instagram", ""),
-        )
-        if not result["ok"]:
-            return Response({"detail": result["message"]}, status=400)
+#         result = AccountService().update_profile(
+#             request.user,
+#             first_name=d["first_name"],
+#             last_name=d["last_name"],
+#             bio=d.get("bio", ""),
+#             avatar=d.get("avatar"),
+#             email=d.get("email"),
+#             mobile=d.get("mobile"),
+#             gender=d.get("gender"),
+#             site=d.get("site", ""),
+#             instagram=d.get("instagram", ""),
+#         )
+#         if not result["ok"]:
+#             return Response({"detail": result["message"]}, status=400)
 
-        # ─── راهنمایی برای تأیید ───
-        needs_verification = []
-        if not request.user.is_mobile_verified and request.user.mobile:
-            needs_verification.append("verify_mobile")
-        if not request.user.is_email_verified and request.user.email:
-            needs_verification.append("verify_email")
+#         # ─── راهنمایی برای تأیید ───
+#         needs_verification = []
+#         if not request.user.is_mobile_verified and request.user.mobile:
+#             needs_verification.append("verify_mobile")
+#         if not request.user.is_email_verified and request.user.email:
+#             needs_verification.append("verify_email")
 
-        return Response(
-            {
-                "success": True,
-                "message": "پروفایل به‌روزرسانی شد.",
-                "needs_verification": needs_verification,
-            }
-        )
-
-
-    @extend_schema(exclude=True)
-class SendContactOTPAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request):
-        serializer = SendContactOTPSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        ok, msg = AccountService().send_contact_otp(
-            request.user,
-            purpose=serializer.validated_data["purpose"],
-        )
-        if not ok:
-            return Response(
-                {"success": False, "detail": msg},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return Response({"success": True, "message": msg})
+#         return Response(
+#             {
+#                 "success": True,
+#                 "message": "پروفایل به‌روزرسانی شد.",
+#                 "needs_verification": needs_verification,
+#             }
+#         )
 
 
-@extend_schema(exclude=True)
-class VerifyContactAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+# @extend_schema(exclude=True)
+# class SendContactOTPAPIView(APIView):
+#     permission_classes = [IsAuthenticated]
 
-    def post(self, request):
-        serializer = VerifyContactSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        d = serializer.validated_data
+#     def post(self, request):
+#         serializer = SendContactOTPSerializer(data=request.data)
+#         serializer.is_valid(raise_exception=True)
 
-        ok, msg = AccountService().verify_contact_otp(
-            request.user,
-            code=d["code"],
-            purpose=d["purpose"],
-        )
-        if not ok:
-            return Response(
-                {"success": False, "detail": msg},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return Response({"success": True, "message": msg})
+#         ok, msg = AccountService().send_contact_otp(
+#             request.user,
+#             purpose=serializer.validated_data["purpose"],
+#         )
+#         if not ok:
+#             return Response(
+#                 {"success": False, "detail": msg},
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+#         return Response({"success": True, "message": msg})
 
 
-@extend_schema(exclude=True)
-class PasswordChangeAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+# @extend_schema(exclude=True)
+# class VerifyContactAPIView(APIView):
+#     permission_classes = [IsAuthenticated]
 
-    def post(self, request):
-        serializer = UserChangePasswordSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+#     def post(self, request):
+#         serializer = VerifyContactSerializer(data=request.data)
+#         serializer.is_valid(raise_exception=True)
+#         d = serializer.validated_data
 
-        success, message = AccountService().change_password(
-            user=request.user,
-            old_password=serializer.validated_data["old_password"],
-            password=serializer.validated_data["password"],
-            password_confirmation=serializer.validated_data["password_confirmation"],
-            request=request,
-        )
+#         ok, msg = AccountService().verify_contact_otp(
+#             request.user,
+#             code=d["code"],
+#             purpose=d["purpose"],
+#         )
+#         if not ok:
+#             return Response(
+#                 {"success": False, "detail": msg},
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+#         return Response({"success": True, "message": msg})
 
-        if not success:
-            return Response(
-                {"success": False, "message": message},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
 
-        return Response({"success": True, "message": message})
+# @extend_schema(exclude=True)
+# class PasswordChangeAPIView(APIView):
+#     permission_classes = [IsAuthenticated]
+
+#     def post(self, request):
+#         serializer = UserChangePasswordSerializer(data=request.data)
+#         serializer.is_valid(raise_exception=True)
+
+#         success, message = AccountService().change_password(
+#             user=request.user,
+#             old_password=serializer.validated_data["old_password"],
+#             password=serializer.validated_data["password"],
+#             password_confirmation=serializer.validated_data["password_confirmation"],
+#             request=request,
+#         )
+
+#         if not success:
+#             return Response(
+#                 {"success": False, "message": message},
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         return Response({"success": True, "message": message})
 
 
 
@@ -214,46 +210,46 @@ class FollowSuggestionsAPIView(APIView):
 
 
 
-@extend_schema(exclude=True)
-class WalletChargeAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-    MIN_AMOUNT = 100_000
+# @extend_schema(exclude=True)
+# class WalletChargeAPIView(APIView):
+#     permission_classes = [IsAuthenticated]
+#     MIN_AMOUNT = 100_000
 
-    def post(self, request):
-        try:
-            amount = int(request.data.get("amount", 0))
-        except (TypeError, ValueError):
-            return Response(
-                {"detail": "مبلغ نامعتبر است."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+#     def post(self, request):
+#         try:
+#             amount = int(request.data.get("amount", 0))
+#         except (TypeError, ValueError):
+#             return Response(
+#                 {"detail": "مبلغ نامعتبر است."},
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
 
-        if amount < self.MIN_AMOUNT:
-            return Response(
-                {"detail": "مبلغ کمتر از صد هزار تومان است."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+#         if amount < self.MIN_AMOUNT:
+#             return Response(
+#                 {"detail": "مبلغ کمتر از صد هزار تومان است."},
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
 
-        response = WalletService().initiate_charge(request, request.user, amount)
-        return Response({"redirect": response.url})
+#         response = WalletService().initiate_charge(request, request.user, amount)
+#         return Response({"redirect": response.url})
 
 
-@extend_schema(exclude=True)
-class WalletChargeCallbackAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+# @extend_schema(exclude=True)
+# class WalletChargeCallbackAPIView(APIView):
+#     permission_classes = [IsAuthenticated]
 
-    def get(self, request):
+#     def get(self, request):
 
-        tc = request.query_params.get(settings.TRACKING_CODE_QUERY_PARAM)
-        if not tc:
-            return Response({"detail": "کد نامعتبر"}, status=404)
+#         tc = request.query_params.get(settings.TRACKING_CODE_QUERY_PARAM)
+#         if not tc:
+#             return Response({"detail": "کد نامعتبر"}, status=404)
 
-        bank_record = bank_models.Bank.objects.filter(tracking_code=tc).first()
-        if not bank_record:
-            return Response({"detail": "تراکنش یافت نشد"}, status=404)
+#         bank_record = bank_models.Bank.objects.filter(tracking_code=tc).first()
+#         if not bank_record:
+#             return Response({"detail": "تراکنش یافت نشد"}, status=404)
 
-        success, message = WalletService().process_callback(request.user, bank_record)
-        return Response({"success": success, "message": message, "tc": tc})
+#         success, message = WalletService().process_callback(request.user, bank_record)
+#         return Response({"success": success, "message": message, "tc": tc})
 
 
 

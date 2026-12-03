@@ -1,19 +1,18 @@
 from django.db import models
 from django.urls import reverse
+from django.templatetags.static import static
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
 from django.contrib.sessions.models import Session
+from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
+from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
-from django.core.exceptions import PermissionDenied
-from jalali_date import date2jalali
-from apps.accounts.mixins import FollowMixin
 from apps.core.models import BaseModel
-from utils.enums import GenderChoices, UserRole
+from .constants import GenderChoices, OtpChannel, OtpPurpose
 from utils.helpers import generate_unique_uuid
-from utils.storage_paths import user_avatar_path, user_banner_path
 from .managers import OTPManager, UserManager
 
 
-class User(AbstractBaseUser, FollowMixin, PermissionsMixin):
+class User(AbstractBaseUser, PermissionsMixin):
     """
     Custom User model that have extra fields
     """
@@ -27,18 +26,6 @@ class User(AbstractBaseUser, FollowMixin, PermissionsMixin):
         default=generate_unique_uuid,
         editable=False,
         unique=True,
-    )
-    first_name = models.CharField(
-        "نام",
-        max_length=150,
-        blank=True,
-        default="",
-    )
-    last_name = models.CharField(
-        "نام خانوادگی",
-        max_length=150,
-        blank=True,
-        default="",
     )
     username = models.CharField(
         "نام کاربری",
@@ -61,10 +48,21 @@ class User(AbstractBaseUser, FollowMixin, PermissionsMixin):
         null=True,
         max_length=11,
     )
+    first_name = models.CharField(
+        "نام",
+        max_length=150,
+        blank=True,
+        default="",
+    )
+    last_name = models.CharField(
+        "نام خانوادگی",
+        max_length=150,
+        blank=True,
+        default="",
+    )
     password = models.CharField(
         "رمز عبور",
         max_length=128,
-        null=True,
         blank=True,
     )
     is_staff = models.BooleanField(
@@ -86,74 +84,68 @@ class User(AbstractBaseUser, FollowMixin, PermissionsMixin):
         verbose_name="تاریخ ثبت",
     )
 
-    def get_jalali_date(self):
-        return date2jalali(self.created_at)
-
-    USERNAME_FIELD = "email"
-    REQUIRED_FIELDS = ["mobile"]
-
+    USERNAME_FIELD = "mobile"
+    REQUIRED_FIELDS = ["first_name", "last_name"]
     objects = UserManager()
 
     def __str__(self):
-        return self.get_full_name()
+        return self.get_full_name() or self.mobile
 
-    def get_profile_url(self):
-        return reverse("apps.accounts:user_profile", kwargs={"username": self.username})
+    def get_absolute_url(self):
+        return reverse("accounts:profile_view", kwargs={"username": self.username})
 
-    def get_full_name(self):
-        full_name = "%s %s" % (self.first_name, self.last_name)
-        return full_name.strip()
+    def get_full_name(self) -> str:
+        return f"{self.first_name or ''} {self.last_name or ''}".strip()
 
-    def get_account_role_title(self):
-        return "مدیر کل" if self.is_staff else "کاربر"
-
-    def get_wallet_balance(self):
-        return self.wallet.balance
+    @property
+    def meta(self):
+        try:
+            return self._meta_relation
+        except UserMeta.DoesNotExist:
+            return None
 
     @property
     def is_banned(self) -> bool:
-        return self.meta.is_banned
+        meta = self.meta
+        return bool(meta and meta.is_banned)
 
     @property
     def is_mobile_verified(self) -> bool:
-        return self.meta.mobile_verified_at
+        meta = self.meta
+        return bool(meta and meta.mobile_verified_at)
 
     @property
     def is_email_verified(self) -> bool:
-        return self.meta.email_verified_at
+        meta = self.meta
+        return bool(meta and meta.email_verified_at)
 
     @property
-    def has_avatar(self) -> bool:
-        return self.profile.avatar
+    def can_edit_mobile(self) -> bool:
+        return not self.is_mobile_verified
 
-    def get_avatar_url(self):
-        if self.profile.avatar != '"images/default_man_avatar.jpg"':
-            return self.profile.avatar.url
-        else:
-            return self.profile.get_default_avatar_image()
-
-    def check_login_allowed(self):
-        if self.is_blocked:
-            raise PermissionDenied("Your account is blocked.")
-        if not self.is_active:
-            raise PermissionDenied("Your account is inactive.")
-        return True
+    @property
+    def can_edit_email(self) -> bool:
+        return not self.is_email_verified
 
 
 class UserProfile(BaseModel):
+    DEFAULT_AVATAR = "images/default_man_avatar.jpg"
+    DEFAULT_BANNER = "images/default_banner.jpg"
+
     user = models.OneToOneField(
         User,
         on_delete=models.CASCADE,
         related_name="profile",
+        verbose_name="کاربر",
     )
     avatar = models.ImageField(
-        upload_to=user_avatar_path,
+        upload_to="users/avatars/%Y/%m/%d/",
         blank=True,
         null=True,
         verbose_name="تصویر پروفایل",
     )
     banner = models.ImageField(
-        upload_to=user_banner_path,
+        upload_to="users/banners/%Y/%m/%d/",
         blank=True,
         null=True,
         verbose_name="بنر پروفایل",
@@ -162,8 +154,6 @@ class UserProfile(BaseModel):
         choices=GenderChoices.choices,
         default=GenderChoices.UNKNOWN,
         verbose_name="جنسیت",
-        null=True,
-        blank=True,
     )
     short_bio = models.CharField(
         max_length=100,
@@ -199,11 +189,22 @@ class UserProfile(BaseModel):
     def __str__(self):
         return self.user.get_full_name() + " profile"
 
-    def get_default_avatar_image(self):
-        return "images/default_man_avatar.jpg"
+    @property
+    def avatar_url(self) -> str:
+        return self._file_url(self.avatar, self.DEFAULT_AVATAR)
 
-    def get_default_banner_image(self):
-        return "images/default_banner.jpg"
+    @property
+    def banner_url(self) -> str:
+        return self._file_url(self.banner, self.DEFAULT_BANNER)
+
+    @staticmethod
+    def _file_url(file_field, default: str) -> str:
+        if file_field and hasattr(file_field, "url"):
+            try:
+                return file_field.url
+            except ValueError:
+                pass
+        return static(default)
 
     class Meta:
         verbose_name = "پروفایل"
@@ -242,6 +243,11 @@ class UserMeta(BaseModel):
         blank=True,
         verbose_name="تاریخ تایید موبایل",
     )
+    username_changed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="تاریخ تغییر نام کاربری",
+    )
     is_banned = models.BooleanField(
         default=False,
         verbose_name="کاربر مسدود می باشد؟",
@@ -251,7 +257,11 @@ class UserMeta(BaseModel):
         blank=True,
         verbose_name="تاریخ مسدود شدن کاربر",
     )
-    unbanned_at = models.DateTimeField("تاریخ رفع مسدودی", null=True, blank=True,)
+    unbanned_at = models.DateTimeField(
+        "تاریخ رفع مسدودی",
+        null=True,
+        blank=True,
+    )
     banned_reason = models.CharField(
         null=True,
         blank=True,
@@ -267,13 +277,14 @@ class UserMeta(BaseModel):
         verbose_name="مسدود شده توسط",
     )
 
+    @property
+    def is_fully_verified(self) -> bool:
+        return bool(self.mobile_verified_at and self.email_verified_at)
 
 
 class UserSession(BaseModel):
     user = models.ForeignKey(
-        User,
-        on_delete=models.CASCADE,
-        related_name="sessions",
+        User, on_delete=models.CASCADE, related_name="sessions", verbose_name="کاربر"
     )
     session_key = models.CharField(
         max_length=40,
@@ -304,11 +315,11 @@ class UserSession(BaseModel):
         Session.objects.filter(session_key=self.session_key).delete()
 
 
-class SocialAccountProvider(models.TextChoices):
-    GITHUB = "github"
-    GITLAB = "gitlab"
-    BITBUCKET = "bitbucket"
-    GOOGLE = "google"
+class SocialAccountProvider(models.IntegerChoices):
+    GITHUB = 1
+    GITLAB = 2
+    BITBUCKET = 3
+    GOOGLE = 4
 
 
 class SocialAccount(BaseModel):
@@ -317,7 +328,7 @@ class SocialAccount(BaseModel):
         on_delete=models.CASCADE,
         related_name="social_accounts",
     )
-    provider = models.CharField(
+    provider = models.PositiveSmallIntegerField(
         verbose_name="provider",
         choices=SocialAccountProvider.choices,
     )
@@ -359,54 +370,130 @@ class SocialAccount(BaseModel):
         return True
 
 
-class OtpChannel(models.TextChoices):
-    MOBILE = "m", "Mobile"
-    EMAIL = "e", "Email"
-
-
 class OtpRequest(BaseModel):
+    def default_otp_expiry():
+        return timezone.now() + timezone.timedelta(seconds=120)
+
     objects = OTPManager()
     request_id = models.UUIDField(
         default=generate_unique_uuid,
         editable=False,
         unique=True,
+    )
+    channel = models.PositiveSmallIntegerField(
+        "کانال",
+        choices=OtpChannel.choices,
+        default=OtpChannel.PHONE,
+    )
+    purpose = models.PositiveSmallIntegerField(
+        "هدف",
+        choices=OtpPurpose.choices,
+        default=OtpPurpose.REGISTER,
         db_index=True,
     )
-    channel = models.CharField(
-        "channel",
-        max_length=1,
-        choices=OtpChannel.choices,
-        default=OtpChannel.MOBILE,
+    receiver = models.CharField(
+        verbose_name="گیرنده",
+        max_length=256,
+        db_index=True,
     )
-    receiver = models.CharField(max_length=256)  # mobile or email
-    password = models.CharField(
+    code = models.CharField(
         max_length=6,
+        verbose_name="رمز یکبار مصرف",
+    )
+    expired_at = models.DateTimeField(
+        default=default_otp_expiry,
+        db_index=True,
+    )
+    used_at = models.DateTimeField(
+        "تاریخ مصرف",
         null=True,
         blank=True,
     )
-    expired_at = models.DateTimeField(
-        default=timezone.now() + timezone.timedelta(seconds=120),
-        db_index=True,
+    attempts = models.PositiveSmallIntegerField(
+        "تعداد تلاش اشتباه",
+        default=0,
+    )
+    ip_address = models.GenericIPAddressField(
+        "IP درخواست",
+        null=True,
+        blank=True,
     )
 
     class Meta:
         verbose_name = "درخواست رمز یکبار مصرف"
-        verbose_name_plural = "درخواست رمز یکبار مصرف ها"
-
+        verbose_name_plural = "درخواست‌های رمز یکبار مصرف"
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=["receiver", "purpose", "-created_at"]),
+            models.Index(fields=["request_id", "receiver"]),
+        ]
+        
     def __str__(self):
-        return "{}-{}-{}".format(self.channel, self.receiver, self.password)
+        return (
+            f"{self.get_channel_display()}-{self.get_purpose_display()}-{self.receiver}"
+        )
 
     @property
-    def is_expired(self):
+    def is_expired(self) -> bool:
         return timezone.now() > self.expired_at
 
+    @property
+    def is_used(self) -> bool:
+        return self.used_at is not None
+
+    @property
+    def is_valid(self) -> bool:
+        return not self.is_expired and not self.is_used
+
     @classmethod
-    def delete_expired(cls):
-        expired_count = cls.objects.filter(expires_at__lt=timezone.now()).delete()[0]
-        return expired_count
+    def delete_expired(cls) -> int:
+        count, _ = cls.objects.expired().delete()
+        return count
 
 
-class Follow(models.Model):
+
+class Bookmark(BaseModel):
+    class Meta:
+        verbose_name = "علاقه‌مندی"
+        verbose_name_plural = "علاقه‌مندی‌ها"
+        ordering = ("-created_at",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "content_type", "object_id"],
+                name="unique_user_bookmark",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "-created_at"]),
+            models.Index(fields=["content_type", "object_id"]),
+        ]
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="bookmarks",
+        verbose_name="کاربر",
+    )
+    content_type = models.ForeignKey(
+        ContentType,
+        on_delete=models.CASCADE,
+        verbose_name="نوع محتوا",
+    )
+    object_id = models.PositiveIntegerField(verbose_name="آی‌دی محتوا")
+    content_object = GenericForeignKey("content_type", "object_id")
+
+    def __str__(self):
+        return f"{self.user_id} → {self.content_type.model}#{self.object_id}"
+
+
+class Bookmarkable(models.Model):
+    class Meta:
+        abstract = True
+
+    bookmarks = GenericRelation(Bookmark)
+
+    
+class Follow(BaseModel):
     follower = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
@@ -417,7 +504,6 @@ class Follow(models.Model):
         on_delete=models.CASCADE,
         related_name="followers",  # افرادی که من را دنبال می‌کنند
     )
-    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         unique_together = ["follower", "following"]  # جلوگیری از تکرار
@@ -425,3 +511,6 @@ class Follow(models.Model):
 
     def __str__(self):
         return f"{self.follower} → {self.following}"
+
+# auditlog.register(User, serialize_data=True)
+# auditlog.register(UserMeta, serialize_data=True)

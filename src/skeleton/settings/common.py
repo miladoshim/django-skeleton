@@ -123,6 +123,7 @@ THIRD_PARTY_APPS = [
     "utils",
 ]
 
+
 LOCAL_APPS = [
     "apps.core.apps.CoreConfig",
     "apps.accounts.apps.AccountsConfig",

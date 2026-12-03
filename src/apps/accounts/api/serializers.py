@@ -82,9 +82,9 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
 
 
 class UserProfileSerializer(ModelSerializer):
-class Meta:
-    model = UserProfile
-    exclude = ["updated_at", "created_at"]
+    class Meta:
+        model = UserProfile
+        exclude = ["updated_at", "created_at"]
 
 
 class UserSerializer(ModelSerializer):
@@ -96,29 +96,29 @@ class UserSerializer(ModelSerializer):
     #     many=True, read_only=True, view_name="post_detail"
     # )
 
-class Meta:
-    model = User
-    fields = [
-        "id",
-        "uuid",
-        "username",
-        "email",
-        "mobile",
-        "full_name",
-        "created_at",
-        "role_title",
-        "profile",
-        # "wallet_balance",
-    ]
-    read_only_fields = ["id", "username"]
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "uuid",
+            "username",
+            "email",
+            "mobile",
+            "full_name",
+            "created_at",
+            "role_title",
+            "profile",
+            # "wallet_balance",
+        ]
+        read_only_fields = ["id", "username"]
 
-    # def to_representation(self, instance):
-    #     representation = super().to_representation(instance)
-    #     representation["wallet_balance"] = instance.wallet.balance
-    #     return representation
+        # def to_representation(self, instance):
+        #     representation = super().to_representation(instance)
+        #     representation["wallet_balance"] = instance.wallet.balance
+        #     return representation
 
-    # def get_follower_count(self, obj):
-    #     return obj.followers.count()
+        # def get_follower_count(self, obj):
+        #     return obj.followers.count()
 
 
 class WalletSerializer(ModelSerializer):

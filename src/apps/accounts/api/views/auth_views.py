@@ -4,7 +4,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
-from apps.accounts.services.auth_service2 import AuthService
+from apps.accounts.services.auth_service import AuthService
 from ..serializers import (
     RegisterInitiateSerializer,
     RegisterVerifySerializer,

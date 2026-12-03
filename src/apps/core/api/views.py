@@ -6,8 +6,8 @@ from django.core.exceptions import PermissionDenied
 from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
 from apps.api.renderers import CommonRenderer
 from apps.blog.models import Post
-from apps.core.api.serializers import TagSerializer
-from apps.core.services.bookmark_service import BookmarkService
+from apps.blog.api.serializers import TagSerializer
+from apps.accounts.services.bookmark_service import BookmarkService
 from apps.core.services.like_service import LikeService
 from apps.core.services.tag_service import TagService
 

@@ -55,7 +55,7 @@ class AuthService(BaseService):
         meta.last_logout_at = timezone.now()
         meta.save(update_fields=["last_logout_at"])
 
-    def initiate_registration(self, mobile: str, ip_address: str | None = None):
+    def initiate_registration(self, request, mobile: str, ip_address: str | None = None):
         if User.objects.filter(mobile=mobile, is_active=True).exists():
             return False, "این شماره قبلاً ثبت‌نام کرده است. لطفاً وارد شوید.", {}
 
@@ -177,3 +177,10 @@ class AuthService(BaseService):
             logger.exception("Rate limit check failed | mobile=%s", mobile)
             return True
         return count > self.RATE_LIMIT_MAX
+
+
+
+
+
+
+

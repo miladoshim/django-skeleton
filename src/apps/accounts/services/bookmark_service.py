@@ -3,7 +3,6 @@ from django.db import transaction
 from apps.core.services.base_service import BaseService
 from ..models import Bookmark
 
-
 class BookmarkService(BaseService):
     model = Bookmark
 

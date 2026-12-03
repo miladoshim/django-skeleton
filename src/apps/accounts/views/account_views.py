@@ -1,54 +1,51 @@
 import logging
-
-from apps.accounts.services.session_service import SessionService
-from apps.financial.services.wallet_service import WalletService
-from utils.logger import logger
-import os
+from django.apps import apps
 from django.contrib import messages
-from django.utils import timezone
-from django.db import transaction
-from django.contrib.auth.decorators import login_required
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.http import Http404, HttpResponseRedirect
+from django.contrib.contenttypes.models import ContentType
+from django.contrib.contenttypes.prefetch import GenericPrefetch
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
-from django.views import View
-from django.views.generic import (
-    DetailView,
-    FormView,
-    TemplateView,
-)
-from azbankgateways import (
-    default_settings as settings,
-)
-from azbankgateways import (
-    models as bank_models,
-)
-from apps.accounts.services.follow_service import FollowService
-from apps.financial.services.payment_service import PaymentService
-from apps.financial.models import (
-    Payment,
-    PaymentFor,
-    WalletTransaction,
-)
-from apps.accounts.forms import (
-    ChangePasswordForm,
-    UserAccountEditForm,
-)
-from apps.accounts.models import (
-    User,
-)
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.views.generic import DetailView, ListView, TemplateView, View
+from azbankgateways import default_settings as settings
+from azbankgateways import models as bank_models
+from apps.core.models import Comment
+from apps.core.views import BaseFormView
+from apps.financial.models import Payment
+from apps.financial.services.wallet_service import WalletService
+from apps.blog.models import Post
+from apps.accounts.services.bookmark_service import BookmarkService
+from apps.core.utils.breadcrumb import make_breadcrumb
+from ..forms import ChangePasswordForm, UserAccountEditForm
+from ..models import User, Bookmark
+from ..services.account_service import AccountService
+from django.db.models import Sum
+from apps.financial.models import PaymentFor
 
 ####### Start Dashboard #############
 
 logger = logging.getLogger(__name__)
 
-class DashboardView(LoginRequiredMixin, TemplateView):
-    template_name = "accounts/dashboard.html"
+
+class UserProfileView(DetailView):
+    model = User
+    template_name = "accounts/profile.html"
+    context_object_name = "profile"
+
+    def get_object(self, queryset=None):
+        return get_object_or_404(
+            User.objects.select_related("meta"),
+            username=self.kwargs.get("username"),
+            is_active=True,
+        )
 
     def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        return context
+        profile = self.object
+        return {
+            **super().get_context_data(**kwargs),
+            "is_own_profile": self.request.user == profile,
+        }
 
 
 class ProfileEditView(LoginRequiredMixin, BaseFormView):
@@ -100,280 +97,351 @@ class ProfileEditView(LoginRequiredMixin, BaseFormView):
             "site": profile.site,
             "instagram": profile.instagram,
         }
-        
-class DashboardSettingView(LoginRequiredMixin, View):
 
-    template_name = "accounts/setting.html"
-    form_class = UserAccountEditForm
-    success_url = reverse_lazy("apps.accounts:dashboard_setting")
 
-    def get(self, request):
-        return render(
-            request,
-            self.template_name,
-            {"user": request.user},
-        )
+class VerifyContactView(LoginRequiredMixin, View):
 
-    @transaction.atomic
     def post(self, request):
-        form = self.form_class(
-            data=request.POST,
-            files=request.FILES,
-            user=request.user,
+        purpose = request.POST.get("purpose")
+        code = (request.POST.get("code") or "").strip()
+        request_id = (request.POST.get("request_id") or "").strip()
+
+        try:
+            purpose = int(purpose)
+        except (TypeError, ValueError):
+            return self._fail(request, "نوع تأیید نامعتبر است.")
+
+        ok, msg = AccountService().verify_contact_otp(
+            request.user,
+            code=code,
+            purpose=purpose,
+            request_id=request_id,
         )
 
-        if form.is_valid():
-            user = request.user
-            user.username = form.cleaned_data["username"]
-            user.first_name = form.cleaned_data["first_name"]
-            user.last_name = form.cleaned_data["last_name"]
-            user.email = form.cleaned_data["email"]
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            (messages.success if ok else messages.error)(request, msg)
+            return JsonResponse({"ok": ok, "message": msg})
 
-            form_mobile = form.cleaned_data["mobile"]
-            if user.mobile == form_mobile:
-                pass
-            elif User.objects.filter(mobile=form_mobile).exists():
-                messages.info(request, f"کاربری با شماره {form_mobile} وجود دارد.")
-            else:
-                user.mobile = form_mobile
-                user.meta.mobile_verified_at = None
-            user.save()
+        (messages.success if ok else messages.error)(request, msg)
+        return redirect("apps.accounts:dashboard_setting")
 
-            user.profile.bio = form.cleaned_data["bio"]
-            user.profile.short_bio = form.cleaned_data["short_bio"]
-            user.profile.birthday_year = form.cleaned_data["birthday_year"]
-            user.profile.birthday_month = form.cleaned_data["birthday_month"]
-            user.profile.birthday_day = form.cleaned_data["birthday_day"]
+    @staticmethod
+    def _is_ajax(request):
+        return request.headers.get("X-Requested-With") == "XMLHttpRequest"
 
-            avatar = form.cleaned_data.get("avatar")
-            if avatar:
-                self._save_avatar(user, avatar)
-                user.profile.avatar = avatar
+    def _fail(self, request, msg):
+        if self._is_ajax(request):
+            return JsonResponse({"ok": False, "message": msg})
+        messages.error(request, msg)
+        return redirect("apps.accounts:dashboard_setting")
 
-            user.profile.save()
 
-            messages.success(request, "پروفایل با موفقیت ویرایش شد.")
-            return HttpResponseRedirect(self.success_url)
+class SendContactOTPView(LoginRequiredMixin, View):
 
-        for field, errors in form.errors.items():
-            for error in errors:
-                messages.error(request, f"{field} - {error}")
-
-        return HttpResponseRedirect(self.success_url)
-
-    def _save_avatar(self, user, avatar):
-
-        if user.profile.avatar and user.profile.avatar != avatar:
-            self._delete_old_avatar(user.profile.avatar.path)
-
-        user.profile.avatar = avatar
-        user.profile.save()
-
-    def _delete_old_avatar(self, path):
+    def post(self, request):
         try:
-            if os.path.exists(path):
-                os.remove(path)
-        except Exception:
-            pass
+            purpose = int(request.POST.get("purpose", 0))
+        except (TypeError, ValueError):
+            return JsonResponse({"ok": False, "message": "نوع نامعتبر."})
+
+        ok, msg, data = AccountService().send_contact_otp(
+            request.user,
+            purpose=purpose,
+        )
+
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            if not ok:
+                messages.error(request, msg)
+                return JsonResponse(
+                    {
+                        "ok": ok,
+                        "message": msg,
+                        "request_id": data.get("request_id") if data else None,
+                    }
+                )
+
+            (messages.success if ok else messages.error)(request, msg)
+            return redirect("apps.accounts:dashboard_setting")
 
 
-class DashboardChangePasswordView(LoginRequiredMixin, FormView):
+class PasswordChangeView(LoginRequiredMixin, BaseFormView):
     template_name = "accounts/change_password.html"
+    success_url = reverse_lazy("apps.accounts:login_view")
     form_class = ChangePasswordForm
+
+    def get_extra_context(self):
+        return {
+            "page_title": "تغییر رمز عبور",
+            "breadcrumb": make_breadcrumb(
+                ("حساب کاربری", "apps.accounts:dashboard_index"),
+            ),
+        }
+
+    def get(self, request, *args, **kwargs):
+        return self.render(request, self.form_class())
+
+    def post(self, request):
+        form = self.form_class(request.POST)
+
+        if not form.is_valid():
+            return self.handle_invalid_form(request, form)
+
+        ok, msg = AccountService().change_password(
+            user=request.user,
+            old_password=form.cleaned_data["old_password"],
+            new_password=form.cleaned_data["password"],
+            confirmation=form.cleaned_data["password_confirmation"],
+            request=request,
+        )
+
+        if not ok:
+            messages.error(request, msg)
+            return self.render(request, form)
+
+        messages.success(request, msg)
+        return redirect(self.success_url)
+
+
+class DashboardView(LoginRequiredMixin, TemplateView):
+    template_name = "accounts/dashboard.html"
+    login_url = reverse_lazy("apps.accounts:login_view")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["password_form"] = self.get_form()
-        return context
-
-    def form_valid(self, form):
         user = self.request.user
 
-        if not user.check_password(form.cleaned_data["old_password"]):
-            messages.error(self.request, "رمز عبور فعلی شما درست نیست")
-            return self.form_invalid(form)
+        # آمار
+        context["enrollment_count"] = user.enrollments.count()
+        context["coaching_count"] = user.coachings.count()
+        context["order_count"] = user.orders.count()
 
-        user.set_password(form.cleaned_data["password"])
-        user.save()
-
-        messages.success(self.request, "رمز عبور شما با موفقیت تغییر کرد")
-        return HttpResponseRedirect(
-            reverse(
-                "apps.accounts:dashboard_setting_password",
-            )
+        # دوره فعال (برای ویجت ادامه یادگیری)
+        context["active_enrollment"] = (
+            user.enrollments.select_related("course", "course__coach")
+            .order_by("-created_at")
+            .first()
         )
 
-    def form_invalid(self, form):
-        for field, errors in form.errors.items():
-            for error in errors:
-                messages.error(self.request, f"{field} - {error}")
-        return super().form_invalid(form)
+        # آخرین سفارش‌ها
+        context["recent_orders"] = user.orders.select_related("shipping").order_by(
+            "-created_at"
+        )[:3]
+
+        # آخرین کوچینگ‌ها
+        context["recent_coachings"] = user.coachings.select_related("plan").order_by(
+            "-created_at"
+        )[:3]
+
+        context["page_title"] = "حساب کاربری"
+        return context
 
 
-class UserProfileView(DetailView):
-    model = User
-    template_name = "accounts/profile.html"
-    context_object_name = "profile"
+class BookmarkView(LoginRequiredMixin, TemplateView):
+    template_name = "accounts/wishlist.html"
 
-    def get_object(self, queryset=None):
-        return get_object_or_404(
-            User.objects.select_related("meta"),
-            username=self.kwargs.get("username"),
-            is_active=True,
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+
+        bookmarks = (
+            Bookmark.objects.filter(user=self.request.user)
+            .prefetch_related(
+                GenericPrefetch(
+                    "content_object",
+                    [
+                        Post.objects.select_related("author", "category"),
+                    ],
+                )
+            )
+            .order_by("-created_at")
+        )
+
+        ct_post = ContentType.objects.get_for_model(Post).id
+
+        courses, posts, books = [], [], []
+        for bm in bookmarks:
+            obj = bm.content_object
+            if obj is None:
+                continue
+            elif bm.content_type_id == ct_post:
+                posts.append(obj)
+
+
+            context.update(posts=posts)
+            return context
+
+
+BOOKMARKABLE = {
+    "course": ("academy", "Course"),
+    "episode": ("academy", "Episode"),
+    "post": ("blog", "Post"),
+    "product": ("shop", "Product"),
+    "book": ("library", "Book"),
+}
+
+
+class BookmarkToggleView(LoginRequiredMixin, View):
+    def post(self, request, *args, **kwargs):
+        obj = self._resolve(request)
+        if not obj:
+            return JsonResponse({"ok": False, "message": "محتوا یافت نشد."}, status=404)
+
+        bookmarked = BookmarkService().toggle(request.user, obj)
+        return JsonResponse(
+            {
+                "ok": True,
+                "bookmarked": bookmarked,
+                "message": (
+                    "به علاقه‌مندی‌ها اضافه شد."
+                    if bookmarked
+                    else "از علاقه‌مندی‌ها حذف شد."
+                ),
+            }
+        )
+
+    @staticmethod
+    def _resolve(request):
+        key = request.POST.get("content_type")
+        oid = request.POST.get("object_id")
+        if not (key and oid and key in BOOKMARKABLE):
+            return None
+
+        app_label, model_name = BOOKMARKABLE[key]
+        model = apps.get_model(app_label, model_name)
+
+        for field in ("slug", "uuid", "pk"):
+            obj = model.objects.filter(**{field: oid}).first()
+            if obj:
+                return obj
+        return None
+
+
+class CommentListView(LoginRequiredMixin, ListView):
+    context_object_name = "comments"
+    paginate_by = 24
+    template_name = "accounts/comments.html"
+
+    def get_queryset(self):
+        return (
+            Comment.objects.filter(user=self.request.user)
+            .select_related("content_type")
+            .order_by("-created_at")
         )
 
     def get_context_data(self, **kwargs):
-        profile = self.object
-        return {
-            **super().get_context_data(**kwargs),
-            "is_own_profile": self.request.user == profile,
-        }
+        context = super().get_context_data(**kwargs)
+        context["page_title"] = "نظرات من"
+        context["breadcrumb"] = make_breadcrumb(
+            ("حساب کاربری", "apps.accounts:dashboard_index"),
+        )
+        return context
 
 
-class UserProfilePostsView(View):
-    template_name = "accounts/profile/posts.html"
 
-    def get(self, request, username):
-        user = get_object_or_404(User, username=username, is_active=True)
+class FinancialListView(LoginRequiredMixin, ListView):
+    template_name = "accounts/financial.html"
+    context_object_name = "payments"
+    paginate_by = 20
 
-        return render(
-            request, self.template_name, {"posts": user.posts, "profile": user}
+    def get_queryset(self):
+        return (
+            Payment.objects.filter(user=self.request.user)
+            .select_related("result")
+            .order_by("-created_at")
         )
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        user_payments = Payment.objects.filter(user=self.request.user)
 
-class UserProfileFollowersView(View):
-    template_name = "accounts/profile/followers.html"
-
-    def get(self, request, username):
-        user = get_object_or_404(User, username=username)
-        service = FollowService(request.user)
-        result = service.get_followers(user.id)
-
-        return render(
-            request,
-            self.template_name,
-            {"followers": result, "profile": user},
+        total_spent = (
+            user_payments.filter(
+                payment_for__in=[
+                    PaymentFor.COURSE,
+                    PaymentFor.SHOP,
+                    PaymentFor.COACHING,
+                ]
+            ).aggregate(total=Sum("final_amount"))["total"]
+            or 0
         )
 
-
-class UserProfileFollowingView(View):
-    template_name = "accounts/profile/following.html"
-
-    def get(self, request, username):
-        user = get_object_or_404(User, username=username)
-        service = FollowService(request.user)
-        result = service.get_following(user.id)
-
-        return render(
-            request,
-            self.template_name,
-            {"following": result, "profile": user},
+        total_charged = (
+            user_payments.filter(payment_for=PaymentFor.WALLET_CHARGE).aggregate(
+                total=Sum("final_amount")
+            )["total"]
+            or 0
         )
 
-
-class ToggleFollowView(LoginRequiredMixin, View):
-    def post(self, request, uuid):
-        result = FollowService(request.user).toggle_follow(uuid)
-
-        if result["success"]:
-            messages.success(request, result["message"])
-        else:
-            messages.error(request, result["message"])
-
-        return redirect(request.META.get("HTTP_REFERER", "/"))
-
+        ctx.update(
+            {
+                "wallet": self.request.user.wallet,
+                "total_spent": total_spent,
+                "total_charged": total_charged,
+                "total_transactions": user_payments.count(),
+                "page_title": "امور مالی و کیف پول",
+                "breadcrumb": make_breadcrumb(
+                    ("حساب کاربری", "apps.accounts:dashboard_index"),
+                ),
+            }
+        )
+        return ctx
 
 class WalletChargeView(LoginRequiredMixin, View):
-    login_url = "apps.accounts:login_classic"
+    MIN_AMOUNT = 100_000
+    failure_url = "apps.accounts:dashboard_financial"
 
-    def post(self, request):
-        amount = int(request.POST.get("amount"))
-        service = WalletService(request.user)
-        result = service.validate_for_charge(amount)
+    def post(self, request, *args, **kwargs):
+        try:
+            amount = int(request.POST.get("amount", 0))
+        except (TypeError, ValueError):
+            return self._fail(request, "مبلغ وارد شده معتبر نیست.")
 
-        if result["success"]:
-            callback_url = "apps.accounts:dashboard_financial_wallet_charge_callback"
+        if amount < self.MIN_AMOUNT:
+            return self._fail(request, "مبلغ کمتر از ۱۰۰,۰۰۰ تومان است.")
 
-            return PaymentService(
-                request=request,
-                amount=amount,
-                payment_for=PaymentFor.WALLET_CHARGE,
-                callback_url=callback_url,
-            ).go_to_gateway()
-        else:
-            messages.error(request, result["message"])
-            return redirect("apps.accounts:dashboard_financial")
+        return WalletService().initiate_charge(request, request.user, amount)
+
+    def _fail(self, request, message):
+        messages.error(request, message)
+        return redirect(self.failure_url)
 
 
 class WalletChargeCallbackView(LoginRequiredMixin, View):
-    login_url = "apps.accounts:login_classic"
     template_name = "financial/payment_result.html"
+    redirect_delay = 5
+    btn_url = "apps.accounts:dashboard_financial"
+    btn_title = "رفتن به کیف پول"
 
-    def get(self, request):
-        tracking_code = request.GET.get(settings.TRACKING_CODE_QUERY_PARAM)
+    def get(self, request, *args, **kwargs):
+        tc = request.GET.get(settings.TRACKING_CODE_QUERY_PARAM)
+        if not tc:
+            raise Http404
 
-        service = WalletService(request.user)
-        result = service.process_callback(tracking_code)
+        if not Payment.objects.filter(tracking_code=tc, user=request.user).exists():
+            raise Http404
 
-        if result["success"]:
-            return render(
-                request,
-                "financial/payment_result.html",
-                {
-                    "success": result["success"],
-                    "message": result["message"],
-                    "tc": result.get("tracking_code", tracking_code),
-                    "btn_url": "apps.accounts:dashboard_financial",
-                    "btn_title": "رفتن به کیف پول",
-                },
-            )
-        else:
-            return render(
-                request,
-                "financial/payment_result.html",
-                {
-                    "success": False,
-                    "message": result["message"],
-                    "tc": result.get("tracking_code", tracking_code),
-                    "btn_url": "apps.accounts:dashboard_financial",
-                    "btn_title": "رفتن به کیف پول",
-                },
-            )
+        bank_record = bank_models.Bank.objects.filter(tracking_code=tc).first()
+        if not bank_record:
+            raise Http404
 
+        success, message = WalletService().process_callback(request.user, bank_record)
+        return self._render(request, success, message, tc)
 
-class DashboardActiveSessionsView(LoginRequiredMixin, View):
-    template_name = "accounts/sessions.html"
-
-    def get(self, request):
-        service = SessionService(request.user)
-        sessions = service.get_sessions()
-        formatted = service.format(sessions)
-
-        return render(request, self.template_name, {"sessions": formatted})
+    def _render(self, request, success, message, tc):
+        return render(
+            request,
+            self.template_name,
+            {
+                "success": success,
+                "message": message,
+                "tc": tc,
+                "btn_url": self.btn_url,
+                "btn_title": self.btn_title,
+                "redirect_url": reverse(self.btn_url),
+                "redirect_delay": self.redirect_delay,
+            },
+        )
 
 
-class DashboardTerminateSessionView(LoginRequiredMixin, View):
-    def post(self, request, session_id):
-        result = SessionService(request.user).terminate(session_id)
-
-        if result["success"]:
-            messages.success(request, result["message"])
-        else:
-            messages.error(request, result["message"])
-        return redirect("apps.accounts:dashboard_sessions")
 
 
-class TerminateAllSessionsView(LoginRequiredMixin, View):
-    def post(self, request):
-        result = SessionService(request.user).terminate_all(request.session.session_key)
-        messages.success(request, result["message"])
-        return redirect("apps.accounts:sessions")
-
-
-# class CommentListView(LoginRequiredMixin, ListView):
-#     context_object_name = "comments"
-#     paginate_by = 24
-#     template_name = "accounts/comments.html"
-
-#     def get_queryset(self):
-#         return Comment.objects.filter(user=self.request.user)
+####### End Dashboard ############

@@ -1,6 +1,5 @@
 import datetime
 import readtime
-from django.db.models.aggregates import Count
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.fields import GenericRelation
 from django.utils.functional import cached_property
@@ -13,10 +12,11 @@ from hitcount.settings import MODEL_HITCOUNT
 from taggit_selectize.managers import TaggableManager
 from treebeard.mp_tree import MP_Node
 from apps.core.managers import PublishedManager
-from apps.core.mixins import BookmarkableMixin, CommentableMixin, LikeableMixin
 from apps.core.models import BaseModel
-from utils.enums import PublishStatusChoice
-from utils.storage_paths import category_icon_path, thumbnail_path
+from apps.core.mixins import Likeable, Commentable
+from apps.core.constants import PublishStatusChoice
+from apps.accounts.models import Bookmarkable
+from .constants import PostTypeChoice
 
 User = get_user_model()
 
@@ -52,7 +52,7 @@ class Category(MP_Node):
         verbose_name="آیکون",
         null=True,
         blank=True,
-        upload_to=category_icon_path,
+        upload_to="categories/",
     )
     is_active = models.BooleanField(
         default=True,
@@ -78,9 +78,9 @@ class Category(MP_Node):
 class Post(
     BaseModel,
     HitCountMixin,
-    LikeableMixin,
-    BookmarkableMixin,
-    CommentableMixin,
+    Likeable,
+    Bookmarkable,
+    Commentable,
 ):
     author = models.ForeignKey(
         User,
@@ -111,7 +111,7 @@ class Post(
     )
     body = models.TextField("متن مقاله")
     thumbnail = models.ImageField(
-        upload_to=thumbnail_path,
+        upload_to="posts/thumbnails/%Y/%m/%d",
         verbose_name="تصویر شاخص",
     )
     published_status = models.PositiveSmallIntegerField(
@@ -119,10 +119,10 @@ class Post(
         default=PublishStatusChoice.DRAFT,
         verbose_name="وضعیت انتشار",
     )
-    published_at = models.DateTimeField(
-        verbose_name="تاریخ انتشار",
-        blank=True,
-        null=True,
+    post_type = models.PositiveSmallIntegerField(
+        choices=PostTypeChoice.choices,
+        default=PostTypeChoice.POST.value,
+        verbose_name="نوع پست",
     )
     tags = TaggableManager(
         verbose_name="برچسب ها",
@@ -165,13 +165,3 @@ class Post(
     @cached_property
     def read_time(self):
         return readtime.of_text(self.body).minutes
-
-    def get_similar_posts(self):
-        post_tags_ids = self.tags.values_list("id", flat=True)
-        similar_posts = (
-            Post.published.filter(tags__in=post_tags_ids)
-            .exclude(id=self.id)
-            .annotate(same_tags=Count("tags"))
-            .order_by("-same_tags", "-created_at")[:4]
-        )
-        return similar_posts

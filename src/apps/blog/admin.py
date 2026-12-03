@@ -7,7 +7,6 @@ from treebeard.admin import TreeAdmin
 from treebeard.forms import movenodeform_factory
 from apps.blog.models import Category, Post
 from apps.core.models import Comment
-from apps.core.admin import QRCodeAdminMixin
 from apps.core.mixins import BaseAdminMixin
 from .resources import CategoryResource
 
@@ -119,7 +118,6 @@ class CommentAdmin(SuperUserOnlyMixin, ImportExportModelAdmin):
 @admin.register(Post)
 class PostAdmin(
     SuperUserOnlyMixin,
-    QRCodeAdminMixin,
     BaseAdminMixin,
     ImportExportModelAdmin,
 ):

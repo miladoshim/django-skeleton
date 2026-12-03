@@ -22,7 +22,7 @@ class TimeStampedModel(models.Model):
         verbose_name="تاریخ ثبت",
         db_index=True,
     )
-class BaseModel(models.Model):
+class BaseModel(TimeStampedModel):
     class Meta:
         abstract = True
         ordering = ["-created_at"]
@@ -33,21 +33,6 @@ class BaseModel(models.Model):
         db_index=True,
         unique=True,
     )
-    updated_at = models.DateTimeField(
-        auto_now=True,
-        verbose_name="تاریخ بروزرسانی",
-    )
-    created_at = models.DateTimeField(
-        auto_now_add=True,
-        verbose_name="تاریخ ثبت",
-    )
-
-    def get_jalali_date(self):
-        return date2jalali(self.created_at)
-
-    def get_jalali_date2(self):
-        return JalaliDate(self.created_at, locale=("fa")).strftime("%c")
-
 
 class Comment(BaseModel):
     user = models.ForeignKey(
@@ -113,83 +98,3 @@ class Like(BaseModel):
     def __str__(self):
         return f"{self.user.username} ❤️ {self.content_object}"
 
-
-class Bookmark(BaseModel):
-    user = models.ForeignKey(
-        User,
-        on_delete=models.CASCADE,
-        related_name="bookmarks",
-        verbose_name="کاربر",
-    )
-    content_type = models.ForeignKey(
-        ContentType,
-        on_delete=models.CASCADE,
-        verbose_name="نوع محتوا",
-    )
-    object_id = models.PositiveIntegerField(verbose_name="آی‌دی محتوا")
-    content_object = GenericForeignKey("content_type", "object_id")
-    note = models.TextField(
-        blank=True,
-        null=True,
-        verbose_name="یادداشت",
-    )
-
-    class Meta:
-        verbose_name = "علاقه مندی"
-        verbose_name_plural = "علاقه مندی ها"
-        unique_together = ("user", "content_type", "object_id")
-        indexes = [
-            models.Index(fields=["user", "content_type"]),
-            models.Index(fields=["content_type", "object_id"]),
-        ]
-
-    def __str__(self):
-        return f"{self.user_id} → {self.content_type.app_label}.{self.content_type.model}({self.object_id})"
-
-
-# class BannerSection(models.IntegerChoices):
-#     MAIN_HOME = 1, "بنر اصلی صفحه اصلی"
-#     SUB_SLIDER_HOME = 2, "بنر اسلایدر فرعی صفحه اصلی"
-#     SHOP_SLIDER = 3, "بنر اسلایدر صفحه فروشگاه"
-
-
-# class Banner(BaseModel):
-
-#     title = models.CharField(
-#         max_length=255,
-#         unique=True,
-#         verbose_name="عنوان بنر",
-#         help_text="عنوان بنر برای سئو",
-#     )
-#     slug = models.SlugField(
-#         unique=True,
-#         verbose_name="نامک",
-#         allow_unicode=True,
-#         default=None,
-#     )
-#     image = models.ImageField(
-#         upload_to="banners/",
-#         verbose_name="تصویر بنر",
-#         help_text="تصویر بنر برای نمایش",
-#     )
-#     link = models.URLField(
-#         verbose_name="لینک بنر",
-#         help_text="لینک مرتبط با بنر",
-#     )
-#     section = models.PositiveSmallIntegerField(
-#         verbose_name="بخش",
-#         help_text="مکان نمایش بنر در سایت",
-#         choices=BannerSection.choices,
-#         default=BannerSection.MAIN_HOME,
-#     )
-
-#     def __str__(self):
-#         return "%s" % self.title
-
-#     class Meta:
-#         verbose_name = "بنر"
-#         verbose_name_plural = "بنر ها"
-
-#     class Media:
-#         js = ("admin/js/upload_progress.js",)
-#         css = {"all": ("admin/css/upload_progress.css",)}

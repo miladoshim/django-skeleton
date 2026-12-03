@@ -71,7 +71,6 @@ class UserAdmin(admin.ModelAdmin):
         "is_active",
         "is_staff",
         "is_superuser",
-        "role",
         "created_at",
     ]
     list_display_links = ["id", "username", "mobile"]
@@ -165,13 +164,13 @@ class OtpRequestAdmin(admin.ModelAdmin):
         "request_id",
         "channel",
         "receiver",
-        "password",
+        "code",
         "created_at",
         "expired_at",
     ]
     search_fields = ["receiver"]
     ordering = ["-expired_at"]
-    readonly_fields = ["request_id", "password"]
+    readonly_fields = ["request_id", "code", "created_at", "expired_at"]
     empty_value_display = "---"
 
     def has_add_permission(self, request):

@@ -1,8 +1,6 @@
 from django.db import models
 from django.conf import settings
-from auditlog.registry import auditlog
 from azbankgateways.models import Bank
-from apps.academy.models import Course
 from apps.core.models import BaseModel
 from .constants import PaymentFor, PaymentMethods
 
@@ -348,10 +346,3 @@ class WalletTransaction(BaseModel):
             models.Index(fields=["tracking_code"]),
             models.Index(fields=["user", "is_processed"]),
         ]
-
-
-auditlog.register(Payment, serialize_data=True)
-auditlog.register(GiftCode, serialize_data=True)
-auditlog.register(UserGiftCodeUsed, serialize_data=True)
-auditlog.register(Wallet, serialize_data=True)
-auditlog.register(WalletTransaction, serialize_data=True)

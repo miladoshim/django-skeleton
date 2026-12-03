@@ -1,11 +1,9 @@
-import random
 from typing import Any
 from django.contrib.auth.models import UserManager as BaseUserManager
 from django.utils import timezone
 from django.core.validators import validate_email
 from django.core.exceptions import ValidationError
-from django.db import models
-from .constants import OTPVerifyResult
+from django.db import models, transaction
 
 
 class UserManager(BaseUserManager):
@@ -156,36 +154,121 @@ class UserManager(BaseUserManager):
 
 
 class OtpRequestQuerySet(models.QuerySet):
+    def active(self):
+        return self.filter(expired_at__gt=timezone.now(), used_at__isnull=True)
 
-    def can_generate(self, receiver) -> bool:
-        return not self.filter(receiver=receiver).exists()
+    def expired(self):
+        return self.filter(expired_at__lt=timezone.now())
 
-    def is_valid(self, receiver, request_id, password):
-        current_time = timezone.now()
-
-        return self.filter(
-            receiver=receiver,
-            request_id=request_id,
-            password=password,
-            # expired_at__lt=current_time,
-            # expired_at__gt=current_time - datetime.timedelta(seconds=360),
-        ).exists()
+    def for_receiver(self, receiver: str, purpose: int | None = None):
+        qs = self.filter(receiver=receiver)
+        if purpose is not None:
+            qs = qs.filter(purpose=purpose)
+            return qs
 
 
 class OTPManager(models.Manager):
+    MAX_ATTEMPTS = 5
+    MAX_REQUESTS_PER_MINUTE = 2
+    MAX_REQUESTS_PER_HOUR = 10
+    OTP_LIFETIME_SECONDS = 120
 
-    def generate_otp(self, data):
-        otp = self.model(channel=data["channel"], receiver=data["receiver"])
-        otp.password = random.randint(000000, 999999)
-        otp.expired_at = timezone.now() + timezone.timedelta(seconds=120)
-        otp.save(using=self._db)
-        return otp
+    def get_queryset(self) -> OtpRequestQuerySet:
+        return OtpRequestQuerySet(self.model, using=self._db)
 
-    def get_queryset(self):
-        return OtpRequestQuerySet(self.model, self._db)
+def generate_otp(
+    self,
+    receiver: str,
+    purpose: int,
+    channel: int = 1,
+    ip_address: str | None = None,
+):
+    self._check_rate_limit(receiver, ip_address)
 
-    def is_valid(self, receiver, request_id, password):
-        return self.get_queryset().is_valid(receiver, request_id, password)
+    self.get_queryset().for_receiver(receiver, purpose).active().update(
+        expired_at=timezone.now()
+    )
 
-    def can_generate(self, receiver):
-        return self.get_queryset().can_generate(receiver=receiver)
+    code = f"{secrets.randbelow(900000) + 100000}"
+
+    return self.create(
+        channel=channel,
+        receiver=receiver,
+        purpose=purpose,
+        code=code,
+        expired_at=timezone.now()
+        + timezone.timedelta(seconds=self.OTP_LIFETIME_SECONDS),
+        ip_address=ip_address,
+    )
+
+@transaction.atomic
+def verify_otp(
+    self,
+    receiver: str,
+    request_id: str,
+    code: str,
+    purpose: int,
+) -> int:
+    otp = (
+        self.get_queryset()
+        .select_for_update()
+        .filter(
+            receiver=receiver,
+            request_id=request_id,
+            purpose=purpose,
+        )
+        .first()
+    )
+
+    if not otp:
+        return OTPVerifyResult.NOT_FOUND
+    if otp.is_used:
+        return OTPVerifyResult.USED
+    if otp.is_expired:
+        return OTPVerifyResult.EXPIRED
+    if otp.attempts >= self.MAX_ATTEMPTS:
+        otp.expired_at = timezone.now()
+        otp.save(update_fields=["expired_at"])
+        return OTPVerifyResult.MAX_ATTEMPTS
+
+    if not secrets.compare_digest(otp.code, str(code)):
+        otp.attempts += 1
+        otp.save(update_fields=["attempts"])
+        return OTPVerifyResult.WRONG_CODE
+
+    otp.used_at = timezone.now()
+    otp.save(update_fields=["used_at"])
+    return OTPVerifyResult.OK
+
+def _check_rate_limit(self, receiver: str, ip_address: str | None = None) -> None:
+    now = timezone.now()
+    one_minute_ago = now - timezone.timedelta(minutes=1)
+    one_hour_ago = now - timezone.timedelta(hours=1)
+
+    if (
+        self.filter(receiver=receiver, created_at__gte=one_minute_ago).count()
+        >= self.MAX_REQUESTS_PER_MINUTE
+    ):
+        raise ValidationError("تعداد درخواست‌ها زیاد است. کمی صبر کنید.")
+
+    if (
+        self.filter(receiver=receiver, created_at__gte=one_hour_ago).count()
+        >= self.MAX_REQUESTS_PER_HOUR
+    ):
+        raise ValidationError("تعداد درخواست‌ها در ساعت گذشته زیاد است.")
+
+    if (
+        ip_address
+        and self.filter(
+            ip_address=ip_address, created_at__gte=one_minute_ago
+        ).count()
+        >= self.MAX_REQUESTS_PER_MINUTE * 3
+    ):
+        raise ValidationError("تعداد درخواست‌های غیرمجاز از این IP.")
+
+def can_generate(self, receiver: str, purpose: int) -> bool:
+    return not self.get_queryset().for_receiver(receiver, purpose).active().exists()
+
+def delete_expired(self) -> int:
+    count, _ = self.get_queryset().expired().delete()
+    return count

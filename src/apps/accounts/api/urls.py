@@ -8,24 +8,22 @@ from apps.accounts.api.views.accounts_views import (
     ToggleFollowAPIView,
     UserPostsAPIView,
     UserProfileAPIView,
-    UserChangePasswordAPIView,
-    UserProfileUpdateAPIView,
 )
-from .views.auth_views import (
-    SocialLoginAPIView,
-    UserEmailRegisterView,
-    UserLoginAPIView,
-    UserLogoutAPIView,
-)
+# from .views.auth_views import (
+#     SocialLoginAPIView,
+#     UserEmailRegisterView,
+#     UserLoginAPIView,
+#     UserLogoutAPIView,
+# )
 
 urlpatterns = [
     path("profile/", UserProfileAPIView.as_view()),
-    path("accounts/update/", UserProfileUpdateAPIView.as_view()),
-    path(
-        "accounts/change_password/",
-        UserChangePasswordAPIView.as_view(),
-        name="account_change_password",
-    ),
+    # path("accounts/update/", UserProfileUpdateAPIView.as_view()),
+    # path(
+    #     "accounts/change_password/",
+    #     UserChangePasswordAPIView.as_view(),
+    #     name="account_change_password",
+    # ),
     path("accounts/posts/", UserPostsAPIView.as_view()),
     path(
         "profile/friends/<uuid:uuid>/",
@@ -58,11 +56,11 @@ urlpatterns = [
         name="api_suggestions",
     ),
     # Authentication
-    path(
-        "auth/email/register/",
-        UserEmailRegisterView.as_view(),
-        name="email_register_view",
-    ),
+    # path(
+    #     "auth/email/register/",
+    #     UserEmailRegisterView.as_view(),
+    #     name="email_register_view",
+    # ),
     # path("auth/register/otp/request", UserLoginView.as_view()),
     # path("auth/register/otp/verify", UserLoginView.as_view()),
     # path(
@@ -76,8 +74,8 @@ urlpatterns = [
     #     name="register_otp_complete_view",
     # ),
     # path("auth/register/otp/complete", UserLoginView.as_view()),
-    path("auth/login/", UserLoginAPIView.as_view()),
-    path("auth/logout/", UserLogoutAPIView.as_view()),
+    # path("auth/login/", UserLoginAPIView.as_view()),
+    # path("auth/logout/", UserLogoutAPIView.as_view()),
     # path(
     #     "password/forgot/mobile/",
     #     forgot_password_mobile,
@@ -91,9 +89,9 @@ urlpatterns = [
     # path("auth/token/login/", TokenObtainPairView.as_view()),
     # path("auth/token/refresh/", TokenRefreshView.as_view()),
     # path("auth/token/verify/", TokenVerifyView.as_view()),
-    path(
-        "auth/social/<str:provider>/",
-        SocialLoginAPIView.as_view(),
-        name="api_social_login",
-    ),
+    # path(
+    #     "auth/social/<str:provider>/",
+    #     SocialLoginAPIView.as_view(),
+    #     name="api_social_login",
+    # ),
 ]

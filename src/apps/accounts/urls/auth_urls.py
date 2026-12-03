@@ -1,17 +1,11 @@
 from django.urls import path
 
 from apps.accounts.views.auth_views import (
-    ForgotPasswordDoneView,
-    PasswordResetConfirmView,
-    PasswordResetMobileConfirmView,
     SocialAccountsListView,
     SocialCallbackView,
     SocialDisconnectView,
     SocialLoginView,
-    UserLoginView,
     UserClassicRegisterView,
-    ForgotPasswordView,
-    UserLogoutView,
     EmailVerificationView,
 )
 
@@ -43,24 +37,9 @@ urlpatterns = [
     #     name="register_otp_complete_view",
     # ),
     # path("register/otp/complete", UserLoginView.as_view(), name="register_view"),
-    path("login/", UserLoginView.as_view(), name="login_classic"),
-    path("logout/", UserLogoutView.as_view(), name="logout"),
-    path("password/forgot/", ForgotPasswordView.as_view(), name="password_forgot_view"),
-    path(
-        "password/forgot/done/",
-        ForgotPasswordDoneView.as_view(),
-        name="password_forgot_done_view",
-    ),
-    path(
-        "password/reset/<str:uid>/<str:token>/",
-        PasswordResetConfirmView.as_view(),
-        name="password_reset_confirm",
-    ),
-    path(
-        "password/forgot/mobile/verify/<str:reqid>/",
-        PasswordResetMobileConfirmView.as_view(),
-        name="password_reset_mobile_confirm_view",
-    ),
+    # path("login/", UserLoginView.as_view(), name="login_classic"),
+    # path("logout/", UserLogoutView.as_view(), name="logout"),
+    # path("password/forgot/", ForgotPasswordView.as_view(), name="password_forgot_view"),
     path("login/<str:provider>/", SocialLoginView.as_view(), name="social_login"),
     path(
         "callback/<str:provider>/",
