@@ -9,7 +9,8 @@ app_name = "apps.api"
 
 
 urlpatterns = [
-    path("", include("apps.accounts.api.urls")),
+    path("auth/", include("apps.accounts.api.urls.auth_urls")),
+    path("accounts/", include("apps.accounts.api.urls.accounts_urls")),
     path("", include("apps.core.api.urls")),
     path("blog/", include("apps.blog.api.urls")),
     path("financial/", include("apps.financial.api.urls")),

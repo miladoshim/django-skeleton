@@ -20,7 +20,11 @@ def mark_verified(modeladmin, request, queryset):
 class UserProfileAdmin(admin.ModelAdmin):
     list_display = ["id", "user", "avatar", "gender", "created_at"]
     list_display_links = ["id", "user"]
-    search_fields = ["user"]
+    search_fields = (
+        "user__mobile",
+        "user__last_name",
+    )
+    autocomplete_fields = ("user",)
     can_delete = False
     fk_name = "user"
 
@@ -38,7 +42,9 @@ class UserProfileAdmin(admin.ModelAdmin):
 class UserMetaAdmin(admin.ModelAdmin):
     list_display = ["id", "user", "updated_at", "created_at"]
     list_display_links = ["id", "user"]
-    search_fields = ["user"]
+    search_fields = ("user__mobile",)
+    list_filter = ("is_banned",)
+    autocomplete_fields = ("user",)
     can_delete = False
     fk_name = "user"
 
@@ -54,8 +60,6 @@ class UserMetaAdmin(admin.ModelAdmin):
 
 @admin.register(User)
 class UserAdmin(admin.ModelAdmin):
-    # add_form = CustomUserCreationForm
-    # form = CustomUserChangeForm
     model = User
     list_display = [
         "id",
@@ -71,65 +75,88 @@ class UserAdmin(admin.ModelAdmin):
         "created_at",
     ]
     list_display_links = ["id", "username", "mobile"]
-    search_fields = ["mobile", "email", "first_name", "last_name"]
-    list_filter = ["is_staff", "is_active", "is_superuser", "role"]
+    list_filter = ["is_staff", "is_active", "is_superuser",]
+    search_fields = ["mobile", "email", "first_name", "last_name", 'username']
     ordering = ["-created_at"]
-    list_editable = ("role",)
+    list_editable = ("is_staff",)
+    list_per_page = 30
+    list_select_related = ("meta", "profile")
+    readonly_fields = ("username", "uuid", "created_at", "updated_at")
+    empty_value_display = "---"
     fieldsets = (
         (
-            "اطلاعات کاربر",
+            "اطلاعات پایه",
             {
                 "fields": (
-                    (
-                        "first_name",
-                        "last_name",
-                    ),
-                    ("email", "mobile"),
-                )
+                    ("first_name", "last_name"),
+                    ("mobile", "email"),
+                ),
             },
         ),
         (
-            "سطح دسترسی ها",
+            "سطح دسترسی",
             {
                 "fields": (
                     "is_active",
                     "is_staff",
                     "is_superuser",
-                    ("role"),
+                    ( "coach_percent", 'is_coach'),
                     "groups",
                     "user_permissions",
-                )
+                ),
+            },
+        ),
+        (
+            "اطلاعات سیستمی",
+            {
+                "classes": ("collapse",),
+                "fields": ("username", "uuid", "created_at", "updated_at"),
             },
         ),
     )
 
     add_fieldsets = (
         (
-            "اطلاعات کاربر",
+            "اطلاعات پایه",
             {
+                "classes": ("wide",),
                 "fields": (
-                    (
-                        "first_name",
-                        "last_name",
-                    ),
-                    (
-                        "mobile",
-                        "email",
-                        "password1",
-                    ),
-                    ("role"),
+                    ("first_name", "last_name"),
+                    ("mobile", "email"),
+                    ("password1", "password2"),
+                    ( "coach_percent", 'is_coach'),
                 ),
             },
         ),
     )
 
-    empty_value_display = "---"
-    list_select_related = ["profile", "meta"]
+    
 
-    def combined_title(self, obj):
-        return "{}-{}".format(obj.username, obj.get_full_name)
+    @admin.display(description="نام کامل")
+    def get_full_name(self, obj) -> str:
+        return obj.get_full_name() or "—"
 
-    combined_title.__name__ = "User title"
+    @admin.display(description="عنوان")
+    def combined_title(self, obj) -> str:
+        return f"{obj.username} — {obj.get_full_name()}"
+
+    def has_delete_permission(self, request, obj=None):
+        if request.user.is_superuser:
+            return True
+        return obj is None or obj.id == request.user.id
+
+    def has_change_permission(self, request, obj=None):
+        if request.user.is_superuser:
+            return True
+        return obj is None or obj.id == request.user.id
+
+    def has_add_permission(self, request):
+        return request.user.is_superuser
+
+    def get_readonly_fields(self, request, obj=None):
+        if not request.user.is_superuser:
+            return ("is_superuser", "is_staff", "is_active", "coach_percent")
+        return super().get_readonly_fields(request, obj)
 
 
 @admin.register(OtpRequest)

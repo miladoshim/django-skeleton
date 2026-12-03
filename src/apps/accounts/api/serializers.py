@@ -1,55 +1,49 @@
-from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
-from django.utils.encoding import force_bytes, smart_str
-from django.contrib.sites.shortcuts import get_current_site
-from rest_framework import reverse, serializers
-from rest_framework.serializers import ModelSerializer, Serializer, ValidationError
-from rest_framework.response import Response
-from rest_framework_simplejwt.serializers import (
-    TokenObtainPairSerializer,
-    TokenRefreshSerializer,
-)
-from rest_framework_simplejwt.tokens import RefreshToken
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from rest_framework import serializers
+from rest_framework.serializers import ModelSerializer, Serializer
 from apps.financial.models import Wallet
 from ..models import (
-    OtpRequest,
     User,
     UserMeta,
     UserProfile,
+    OtpPurpose,
 )
 
 
-class UserEmailRegisterSerializer(Serializer):
-    first_name = serializers.CharField(min_length=3, max_length=25, allow_null=False)
-    last_name = serializers.CharField(min_length=3, max_length=25, allow_null=False)
-    email = serializers.CharField(min_length=6, allow_null=False)
-    password = serializers.CharField(
-        write_only=True,
-        required=True,
-        style={"input_type": "password"},
+class RegisterInitiateSerializer(Serializer):
+    mobile = serializers.RegexField(
+        regex=r"^09\d{9}$",
+        error_messages={"invalid": "شماره موبایل معتبر نیست."},
     )
 
-    # def validate_email(self, value):
-    #     if User.objects.filter(email=value).exists():
-    #         raise ValidationError("کاربری با این ایمیل ثبت نام کرده است.")
-    #     return value
+
+class RegisterVerifySerializer(Serializer):
+    mobile = serializers.RegexField(
+        regex=r"^09\d{9}$",
+        error_messages={"invalid": "شماره موبایل معتبر نیست."},
+    )
+    code = serializers.CharField(min_length=6, max_length=6)
+    request_id = serializers.UUIDField()
+
+
+class RegisterCompleteSerializer(Serializer):
+    first_name = serializers.CharField(max_length=150)
+    last_name = serializers.CharField(max_length=150)
+    password = serializers.CharField(write_only=True, min_length=8)
 
     def validate_password(self, value):
-        if len(value) < 8:
-            raise ValidationError("رمز عبور حداقل باید ۸ کاراکتر باشد.")
+        try:
+            validate_password(value)
+        except DjangoValidationError as e:
+            raise serializers.ValidationError(e.messages)
         return value
-
-    # def create(self, validated_data):
-    #     password = validated_data.pop("password", None)
-    #     instance = self.Meta.model(**validated_data)
-    #     if password is not None:
-    #         instance.set_password(password)
-    #     instance.save()
-    #     return instance
 
 
 class UserLoginSerializer(serializers.Serializer):
-    identifier = serializers.CharField(
-        allow_null=False,
+    mobile = serializers.RegexField(
+        regex=r"^09\d{9}$",
+        error_messages={"invalid": "شماره موبایل معتبر نیست."},
     )
     password = serializers.CharField(
         min_length=8,
@@ -58,62 +52,70 @@ class UserLoginSerializer(serializers.Serializer):
     )
 
 
-class UserLogoutSerializer(Serializer):
-    refresh = serializers.CharField()
+class UserBriefSerializer(serializers.Serializer):
+    """اطلاعات پایه کاربر برای پاسخ لاگین."""
 
-    def validate(self, attrs):
-        self.token = attrs.get("refresh")
-        return attrs
+    id = serializers.IntegerField(read_only=True)
+    mobile = serializers.CharField(read_only=True)
+    first_name = serializers.CharField(read_only=True)
+    last_name = serializers.CharField(read_only=True)
+    role = serializers.CharField(read_only=True)
 
-    def save(self, **kwargs):
-        RefreshToken(self.token).blacklist()
 
-        return super().save(**kwargs)
+class PasswordResetInitiateSerializer(serializers.Serializer):
+    mobile = serializers.RegexField(
+        regex=r"^09\d{9}$",
+        error_messages={"invalid": "شماره موبایل معتبر نیست."},
+    )
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    code = serializers.CharField(min_length=6, max_length=6)
+    new_password = serializers.CharField(write_only=True, min_length=8)
+
+    def validate_new_password(self, value):
+        try:
+            validate_password(value)
+        except DjangoValidationError as e:
+            raise serializers.ValidationError(e.messages)
+        return value
 
 
 class UserProfileSerializer(ModelSerializer):
-    class Meta:
-        model = UserProfile
-        fields = [
-            "avatar",
-            "banner",
-            "gender",
-            "bio",
-            "birthday_year",
-            "birthday_month",
-            "birthday_day",
-        ]
-
-
-class UserMetaSerializer(ModelSerializer):
-    class Meta:
-        model = UserMeta
-        fields = "__all__"
+class Meta:
+    model = UserProfile
+    exclude = ["updated_at", "created_at"]
 
 
 class UserSerializer(ModelSerializer):
     full_name = serializers.CharField(source="get_full_name")
     role_title = serializers.CharField(source="get_account_role_title")
-    wallet_balance = serializers.CharField(source="get_wallet_balance")
     profile = UserProfileSerializer("profile")
+    # follower_count = serializers.SerializerMethodField()
+    # posts = serializers.HyperlinkedRelatedField(
+    #     many=True, read_only=True, view_name="post_detail"
+    # )
 
-    class Meta:
-        model = User
-        fields = [
-            "id",
-            "uuid",
-            "username",
-            "full_name",
-            "email",
-            "is_staff",
-            "role",
-            "mobile",
-            "created_at",
-            "role_title",
-            "profile",
-            "wallet_balance",
-        ]
-        read_only_fields = ["id", "username"]
+class Meta:
+    model = User
+    fields = [
+        "id",
+        "uuid",
+        "username",
+        "email",
+        "mobile",
+        "full_name",
+        "created_at",
+        "role_title",
+        "profile",
+        # "wallet_balance",
+    ]
+    read_only_fields = ["id", "username"]
+
+    # def to_representation(self, instance):
+    #     representation = super().to_representation(instance)
+    #     representation["wallet_balance"] = instance.wallet.balance
+    #     return representation
 
     # def get_follower_count(self, obj):
     #     return obj.followers.count()
@@ -125,20 +127,10 @@ class WalletSerializer(ModelSerializer):
         fields = "__all__"
 
 
-class RequestOTPSerialize(serializers.Serializer):
-    receiver = serializers.CharField(min_length=11, max_length=11, allow_null=False)
-
-
-class RequestOTPResponseSerializer(ModelSerializer):
+class UserMetaSerializer(ModelSerializer):
     class Meta:
-        model = OtpRequest
-        fields = ["request_id", "receiver"]
-
-
-class VerifyOTPSerialize(serializers.Serializer):
-    request_id = serializers.UUIDField(allow_null=False)
-    receiver = serializers.CharField(min_length=11, max_length=11, allow_null=False)
-    password = serializers.CharField(min_length=6, max_length=6, allow_null=False)
+        model = UserMeta
+        fields = "__all__"
 
 
 class ObtainTokenSerializer(serializers.Serializer):
@@ -147,8 +139,60 @@ class ObtainTokenSerializer(serializers.Serializer):
     created = serializers.BooleanField()
 
 
-class CookieTokenRefreshSerializer(TokenRefreshSerializer):
-    pass
+class ProfileUpdateSerializer(serializers.Serializer):
+    first_name = serializers.CharField(max_length=150, min_length=3)
+    last_name = serializers.CharField(max_length=150, min_length=3)
+    bio = serializers.CharField(
+        max_length=500,
+        min_length=10,
+        required=False,
+        allow_blank=True,
+    )
+    avatar = serializers.ImageField(required=False)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    mobile = serializers.RegexField(r"^09\d{9}$", required=False, allow_blank=True)
+    gender = serializers.ChoiceField(choices=[1, 2, 3], required=False, allow_null=True)
+    site = serializers.URLField(required=False, allow_blank=True)
+    instagram = serializers.CharField(max_length=100, required=False, allow_blank=True)
+
+    def validate_email(self, value):
+        if not value:
+            return None
+        user = self.context["user"]
+        if user.is_email_verified:
+            raise serializers.ValidationError("ایمیل تأییدشده قابل تغییر نیست.")
+        if User.objects.filter(email=value).exclude(pk=user.pk).exists():
+            raise serializers.ValidationError("این ایمیل قبلاً ثبت شده است.")
+        return value.lower().strip()
+
+    def validate_mobile(self, value):
+        if not value:
+            return None
+        user = self.context["user"]
+        if user.is_mobile_verified:
+            raise serializers.ValidationError("موبایل تأییدشده قابل تغییر نیست.")
+        if User.objects.filter(mobile=value).exclude(pk=user.pk).exists():
+            raise serializers.ValidationError("این موبایل قبلاً ثبت شده است.")
+        return value.strip()
+
+
+class VerifyContactSerializer(serializers.Serializer):
+    code = serializers.CharField(min_length=6, max_length=6)
+    purpose = serializers.ChoiceField(
+        choices=[
+            OtpPurpose.VERIFY_MOBILE,
+            OtpPurpose.VERIFY_EMAIL,
+        ]
+    )
+
+
+class SendContactOTPSerializer(serializers.Serializer):
+    purpose = serializers.ChoiceField(
+        choices=[
+            OtpPurpose.VERIFY_MOBILE,
+            OtpPurpose.VERIFY_EMAIL,
+        ]
+    )
 
 
 class UserChangePasswordSerializer(Serializer):
@@ -162,102 +206,15 @@ class UserChangePasswordSerializer(Serializer):
         style={"input_type": "password"},
         write_only=True,
     )
-    password2 = serializers.CharField(
+    password_confirmation = serializers.CharField(
         max_length=255,
         style={"input_type": "password"},
         write_only=True,
     )
 
-    class Meta:
-        fields = ["old_password", "password", "password2"]
-
     def validate(self, attrs):
-        password = attrs.get("password")
-        password2 = attrs.get("password2")
-        user = self.context.get("user")
-
-        if password != password2:
-            raise ValidationError({"password": "رمز عبور یکسان نیست!"})
-
-        user.set_password(password)
-        user.save()
-        return attrs
-
-
-class UserForgotPasswordMobileSerializer(Serializer):
-    mobile = serializers.CharField(min_length=11, max_length=11)
-
-    class Meta:
-        fields = ["mobile"]
-
-    def validate(self, attrs):
-        mobile = attrs.get("mobile", "")
-        if User.objects.filter(mobile=mobile).exists():
-            user = User.objects.get(mobile=mobile)
-
-            otp_data = {
-                "channel": "p",
-                "receiver": mobile,
-            }
-            otp = OtpRequest.objects.generate_otp(otp_data)
-
-            # send sms
-
-            return Response(
-                reverse(
-                    "apps.accounts:password_forgot_mobile_reset_view",
-                    kwargs={"mobile": mobile, "reqid": otp.request_id},
-                )
+        if attrs["password"] != attrs["password_confirmation"]:
+            raise serializers.ValidationError(
+                {"password_confirmation": "رمز عبورها یکسان نیستند."}
             )
-
-            return attrs
-        else:
-            raise ValidationError("همچین کاربری پیدا نشد.")
-
-
-class UserForgotPasswordEmailSerializer(Serializer):
-    email = serializers.EmailField(min_length=2)
-
-    class Meta:
-        fields = ["email"]
-
-    def validate(self, attrs):
-        email = attrs.get("email", "")
-        if User.objects.filter(email=email).exists():
-            user = User.objects.get(email=email)
-            uid = urlsafe_base64_encode(force_bytes(user.id))
-            # token = PasswordResetTokenGenerator().make_token(user)
-            token = ""
-            currentSite = get_current_site().domain
-            relativeLink = reverse("")
-            link = "https://localhost:3000/api/password_reset/" + uid + "/" + token
-            return attrs
-        else:
-            raise ValidationError("email not found")
-
-
-class UserResetPasswordSerializer(Serializer):
-    def validate(self, attrs):
-        uid = self.context.get("uid")
-        token = self.context.get("token")
-        password = attrs.get("password")
-        password2 = attrs.get("password2")
-        if password != password2:
-            raise ValidationError({"password": "Passwords not same"})
-
-        id = smart_str(urlsafe_base64_decode(uid))
-        user = User.objects.get(id=id)
-        # if not tokens.PasswordResetTokenGenerator().check_token(user, token):
-        #     raise ValidationError("token is not valid")
-        user.set_password(password)
-        user.save()
         return attrs
-
-
-class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
-    def validate(self, attrs):
-        validated_data = super().validate(attrs)
-        validated_data["user_id"] = self.user.id
-        validated_data["user_uuid"] = self.user.uuid
-        validated_data["user_mobile"] = self.user.mobile
-        return validated_data

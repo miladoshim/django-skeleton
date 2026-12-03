@@ -9,6 +9,9 @@ from utils.validators import validate_phone_number
 from .models import User
 
 
+MOBILE_REGEX = r"^09\d{9}$"
+MOBILE_ERROR = "شماره موبایل معتبر نیست."
+
 class UserEmailRegisterForm(Form):
     first_name = forms.CharField(
         validators=[

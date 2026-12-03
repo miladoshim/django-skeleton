@@ -26,20 +26,19 @@ class User(AbstractBaseUser, FollowMixin, PermissionsMixin):
     uuid = models.UUIDField(
         default=generate_unique_uuid,
         editable=False,
-        db_index=True,
         unique=True,
     )
     first_name = models.CharField(
         "نام",
         max_length=150,
         blank=True,
-        null=True,
+        default="",
     )
     last_name = models.CharField(
         "نام خانوادگی",
         max_length=150,
         blank=True,
-        null=True,
+        default="",
     )
     username = models.CharField(
         "نام کاربری",
@@ -77,11 +76,6 @@ class User(AbstractBaseUser, FollowMixin, PermissionsMixin):
         verbose_name="فعال باشد؟",
         default=False,
         help_text="با این گزینه کاربر فعال می باشد.",
-    )
-    role = models.PositiveSmallIntegerField(
-        verbose_name="نقش کاربر",
-        choices=UserRole.choices,
-        default=UserRole.USER,
     )
     updated_at = models.DateTimeField(
         auto_now=True,

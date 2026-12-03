@@ -9,7 +9,19 @@ from utils.helpers import generate_unique_uuid
 
 User = settings.AUTH_USER_MODEL
 
+class TimeStampedModel(models.Model):
+    class Meta:
+        abstract = True
 
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name="تاریخ بروزرسانی",
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="تاریخ ثبت",
+        db_index=True,
+    )
 class BaseModel(models.Model):
     class Meta:
         abstract = True

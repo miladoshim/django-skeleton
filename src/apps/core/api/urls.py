@@ -4,11 +4,16 @@ from apps.core.api.views import TagViewSet
 
 router = routers.DefaultRouter()
 router.register(r"tags", TagViewSet, basename="tag")
+# router.register("provinces", ProvinceViewSet, basename="provinces")
 
 urlpatterns = [
     path("", include(router.urls)),
-    #   path('api/like/<str:model_name>/<uuid:object_id>/', ToggleLikeAPIView.as_view(), name='api_like'),
-    # path('api/bookmark/<str:model_name>/<uuid:object_id>/', ToggleBookmarkAPIView.as_view(), name='api_bookmark'),
-    # path('api/bookmarks/<str:model_name>/', BookmarkListAPIView.as_view(), name='api_bookmarks'),
-    # path('api/interaction/<str:model_name>/<uuid:object_id>/', InteractionStatusAPIView.as_view(), name='api_interaction')
+   
+   path("comments/", CommentCreateAPIView.as_view(), name="comment_create"),
+    path("bookmarks/toggle/", BookmarkToggleAPIView.as_view(), name="bookmark_toggle"),
+    path(
+        "province/cities/",
+        CitiesByProvinceAPIView.as_view(),
+        name="get_cities_of_province",
+    ),
 ]

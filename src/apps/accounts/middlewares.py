@@ -35,11 +35,6 @@ class SaveUserSessionMiddleware:
                 is_current=True,
             )
 
-            # غیرفعال کردن نشست‌های قبلی
-            # UserSession.objects.filter(user=request.user).exclude(
-            #     session_key=session_key
-            # ).update(is_current=False)
-
     def _create_session(self, request):
         request.session.save()
         return request.session.session_key

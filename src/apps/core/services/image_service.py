@@ -56,27 +56,27 @@ def resize_image(image_file, max_width=800, max_height=800, quality=85):
     if img.mode in ("RGBA", "P"):
         img = img.convert("RGB")
 
-    # Calculate new dimensions maintaining aspect ratio
-    width, height = img.size
-    if width > max_width or height > max_height:
-        ratio = min(max_width / width, max_height / height)
-        new_size = (int(width * ratio), int(height * ratio))
-        img = img.resize(new_size, Image.Resampling.LANCZOS)
+        # Calculate new dimensions maintaining aspect ratio
+        width, height = img.size
+        if width > max_width or height > max_height:
+            ratio = min(max_width / width, max_height / height)
+            new_size = (int(width * ratio), int(height * ratio))
+            img = img.resize(new_size, Image.Resampling.LANCZOS)
 
-    # Save to buffer
-    output = BytesIO()
-    img.save(output, format="JPEG", quality=quality, optimize=True)
-    output.seek(0)
+            # Save to buffer
+            output = BytesIO()
+            img.save(output, format="JPEG", quality=quality, optimize=True)
+            output.seek(0)
 
-    # Create new InMemoryUploadedFile
-    return InMemoryUploadedFile(
-        output,
-        "ImageField",
-        f'{image_file.name.rsplit(".", 1)[0]}.jpg',
-        "image/jpeg",
-        sys.getsizeof(output),
-        None,
-    )
+            # Create new InMemoryUploadedFile
+            return InMemoryUploadedFile(
+                output,
+                "ImageField",
+                f'{image_file.name.rsplit(".", 1)[0]}.jpg',
+                "image/jpeg",
+                sys.getsizeof(output),
+                None,
+            )
 
 
 def create_thumbnail(image_file, size=(150, 150)):
@@ -90,32 +90,32 @@ def create_thumbnail(image_file, size=(150, 150)):
     if img.mode in ("RGBA", "P"):
         img = img.convert("RGB")
 
-    # Crop to square (center crop)
-    width, height = img.size
-    if width != height:
-        min_dim = min(width, height)
-        left = (width - min_dim) // 2
-        top = (height - min_dim) // 2
-        right = left + min_dim
-        bottom = top + min_dim
-        img = img.crop((left, top, right, bottom))
+        # Crop to square (center crop)
+        width, height = img.size
+        if width != height:
+            min_dim = min(width, height)
+            left = (width - min_dim) // 2
+            top = (height - min_dim) // 2
+            right = left + min_dim
+            bottom = top + min_dim
+            img = img.crop((left, top, right, bottom))
 
-    # Resize to thumbnail
-    img.thumbnail(size, Image.Resampling.LANCZOS)
+            # Resize to thumbnail
+            img.thumbnail(size, Image.Resampling.LANCZOS)
 
-    # Save to buffer
-    output = BytesIO()
-    img.save(output, format="JPEG", quality=80)
-    output.seek(0)
+            # Save to buffer
+            output = BytesIO()
+            img.save(output, format="JPEG", quality=80)
+            output.seek(0)
 
-    return InMemoryUploadedFile(
-        output,
-        "ImageField",
-        f'thumb_{image_file.name.rsplit(".", 1)[0]}.jpg',
-        "image/jpeg",
-        sys.getsizeof(output),
-        None,
-    )
+            return InMemoryUploadedFile(
+                output,
+                "ImageField",
+                f'thumb_{image_file.name.rsplit(".", 1)[0]}.jpg',
+                "image/jpeg",
+                sys.getsizeof(output),
+                None,
+            )
 
 
 def extract_image_metadata(image_file):
@@ -132,15 +132,15 @@ def extract_image_metadata(image_file):
     # Extract EXIF data if available
     exif = img._getexif()
     if exif:
-        from PIL.ExifTags import TAGS
+from PIL.ExifTags import TAGS
 
-        for tag_id, value in exif.items():
-            tag = TAGS.get(tag_id, tag_id)
-            if tag in ["DateTimeOriginal", "Make", "Model", "Orientation"]:
-                metadata[tag] = value
+for tag_id, value in exif.items():
+    tag = TAGS.get(tag_id, tag_id)
+    if tag in ["DateTimeOriginal", "Make", "Model", "Orientation"]:
+        metadata[tag] = value
 
-    image_file.seek(0)
-    return metadata
+        image_file.seek(0)
+        return metadata
 
 
 class ImageProcessingError(Exception):
@@ -163,7 +163,7 @@ class ImageService:
             sizes: دیکشنری سایزها {'small': (300, 300)}
             quality: کیفیت خروجی (1-100)
             output_format: فرمت خروجی (WEBP, JPEG, PNG)
-        """
+            """
         if not image_field:
             return
 
@@ -192,19 +192,19 @@ class ImageService:
             if original_result:
                 results["original"] = original_result
 
-            # تولید سایزهای مختلف
-            if sizes:
-                for size_name, size in sizes.items():
-                    size_result = cls._resize_and_save(
-                        image_field, img, size_name, size, quality, output_format
-                    )
-                    if size_result:
-                        results[size_name] = size_result
+                # تولید سایزهای مختلف
+                if sizes:
+                    for size_name, size in sizes.items():
+                        size_result = cls._resize_and_save(
+                            image_field, img, size_name, size, quality, output_format
+                        )
+                        if size_result:
+                            results[size_name] = size_result
 
-            img.close()
+                            img.close()
 
-            logger.info(f"تصویر {image_field.name} با موفقیت پردازش شد")
-            return results
+                            logger.info(f"تصویر {image_field.name} با موفقیت پردازش شد")
+                            return results
 
         except ImageProcessingError as e:
             logger.error(f"خطا در پردازش تصویر: {str(e)}")
@@ -228,7 +228,7 @@ class ImageService:
         elif img.mode != "RGB":
             img = img.convert("RGB")
 
-        return img
+            return img
 
     @classmethod
     def _resize_and_save(
@@ -257,20 +257,20 @@ class ImageService:
             if output_format == "WEBP":
                 save_kwargs["method"] = 6
 
-            img_copy.save(buffer, **save_kwargs)
-            buffer.seek(0)
+                img_copy.save(buffer, **save_kwargs)
+                buffer.seek(0)
 
-            # آپلود به استورج ابری (لیارا)
-            saved_path = default_storage.save(new_name, ContentFile(buffer.getvalue()))
+                # آپلود به استورج ابری (لیارا)
+                saved_path = default_storage.save(new_name, ContentFile(buffer.getvalue()))
 
-            img_copy.close()
-            buffer.close()
+                img_copy.close()
+                buffer.close()
 
-            return {
-                "path": saved_path,
-                "url": default_storage.url(saved_path),
-                "size": default_storage.size(saved_path),
-            }
+                return {
+                    "path": saved_path,
+                    "url": default_storage.url(saved_path),
+                    "size": default_storage.size(saved_path),
+                }
 
         except Exception as e:
             logger.error(f"خطا در تغییر سایز {size_name}: {str(e)}")
@@ -303,22 +303,22 @@ class ImageService:
             if output_format == "WEBP":
                 save_kwargs["method"] = 6
 
-            img.save(buffer, **save_kwargs)
-            buffer.seek(0)
+                img.save(buffer, **save_kwargs)
+                buffer.seek(0)
 
-            # آپلود به استورج
-            saved_path = default_storage.save(new_name, ContentFile(buffer.getvalue()))
+                # آپلود به استورج
+                saved_path = default_storage.save(new_name, ContentFile(buffer.getvalue()))
 
-            # حذف فایل اصلی (اختیاری)
-            # default_storage.delete(image_field.name)
+                # حذف فایل اصلی (اختیاری)
+                # default_storage.delete(image_field.name)
 
-            buffer.close()
+                buffer.close()
 
-            return {
-                "path": saved_path,
-                "url": default_storage.url(saved_path),
-                "size": default_storage.size(saved_path),
-            }
+                return {
+                    "path": saved_path,
+                    "url": default_storage.url(saved_path),
+                    "size": default_storage.size(saved_path),
+                }
 
         except Exception as e:
             logger.error(f"خطا در بهینه‌سازی تصویر اصلی: {str(e)}")
@@ -337,12 +337,12 @@ class ImageService:
         else:
             path = f"optimized/{base_name}.webp"
 
-        # بررسی وجود فایل
-        if default_storage.exists(path):
-            return default_storage.url(path)
+            # بررسی وجود فایل
+            if default_storage.exists(path):
+                return default_storage.url(path)
 
-        # fallback به تصویر اصلی
-        return image_field.url
+            # fallback به تصویر اصلی
+            return image_field.url
 
     @classmethod
     def get_image_info(cls, image_field):

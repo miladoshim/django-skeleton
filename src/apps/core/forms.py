@@ -55,16 +55,33 @@ class ContactForm(forms.Form):
     )
 
 
+
+
 class CommentCreateForm(forms.Form):
     comment = forms.CharField(
-        min_length=4,
+        label="دیدگاه",
         max_length=1024,
-        required=True,
-        label="متن نظر",
+        min_length=3,
         widget=forms.Textarea(
-            attrs={"class": "form-control"},
+            attrs={
+                "class": "form-control",
+                "rows": 5,
+                "placeholder": "دیدگاه خود را بنویسید...",
+            }
         ),
+        error_messages={
+            "required": "متن دیدگاه الزامی است.",
+            "min_length": "دیدگاه باید حداقل ۳ کاراکتر باشد.",
+            "max_length": "دیدگاه نمی‌تواند بیش از ۱۰۲۴ کاراکتر باشد.",
+        },
     )
+    parent_id = forms.IntegerField(required=False, widget=forms.HiddenInput)
+
+    def clean_comment(self):
+        text = self.cleaned_data["comment"].strip()
+        if len(text) < 3:
+            raise forms.ValidationError("دیدگاه بسیار کوتاه است.")
+        return text
 
 
 class CommentReplyCreateForm(forms.Form):

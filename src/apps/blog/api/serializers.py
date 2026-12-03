@@ -1,91 +1,51 @@
-from django.shortcuts import get_object_or_404
 from rest_framework import serializers
-from rest_framework.serializers import HyperlinkedModelSerializer, ModelSerializer
-from taggit.serializers import TaggitSerializer, TagListSerializerField
-from apps.accounts.models import User
+from taggit.models import Tag
 from ..models import Category, Post
 
 
-class AuthorSerializer(ModelSerializer):
-    full_name = serializers.CharField(source="get_full_name")
-
-    class Meta:
-        model = User
-        fields = [
-            "id",
-            "uuid",
-            "full_name",
-        ]
-
-
-class CategorySerializer(ModelSerializer):
-    class Meta:
-        model = Category
-        fields = [
-            "id",
-            "name",
-            "slug",
-            "description",
-            "icon",
-            "parent",
-        ]
-
-
-class CreateCategoryNodeSerializer(HyperlinkedModelSerializer):
-    parent = serializers.IntegerField(required=False)
-
-    def create(self, validated_data):
-        parent = validated_data.pop("parent", None)
-
-        if parent is None:
-            instance = Category.add_root(**validated_data)
-        else:
-            parent_node = get_object_or_404(Category, pk=parent)
-            instance = parent_node.add_child(**validated_data)
-        return instance
+class CategorySerializer(serializers.ModelSerializer):
+    posts_count = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Category
-        fields = ["id", "name", "description", "url", "parent"]
+        fields = ("id", "name", "slug", "posts_count")
 
 
-class CategoryTreeSerializer(serializers.ModelSerializer):
-    children = serializers.SerializerMethodField()
-
-    def get_children(self, obj):
-        return CategoryTreeSerializer(obj.get_children(), many=True).data
-
+class TagSerializer(serializers.ModelSerializer):
     class Meta:
-        model = Category
-        fields = [
-            "id",
-            "name",
-            "slug",
-            "description",
-            "icon",
-            "parent",
-            "children",
-        ]
+        model = Tag
+        fields = ("id", "name", "slug")
 
 
-class PostSerializer(ModelSerializer, TaggitSerializer):
-    category = CategorySerializer(many=False)
-    tags = TagListSerializerField()
-    author = AuthorSerializer()
+class PostListSerializer(serializers.ModelSerializer):
+    author = serializers.StringRelatedField()
+    category = CategorySerializer(read_only=True)
+    tags = TagSerializer(many=True, read_only=True)
+    url = serializers.CharField(source="get_absolute_url", read_only=True)
 
     class Meta:
         model = Post
-        fields = [
+        fields = (
             "id",
-            "uuid",
+            "author",
+            "category",
             "title",
             "slug",
+            "short_description",
             "body",
-            "thumbnail",
-            "created_at",
-            "updated_at",
-            "category",
             "tags",
-            "author",
-            "view_count",
-        ]
+            "updated_at",
+            "created_at",
+            'url',
+        )
+
+
+class PostDetailSerializer(PostListSerializer):
+    body = serializers.CharField()
+    comments_count = serializers.SerializerMethodField()
+
+    class Meta(PostListSerializer.Meta):
+        fields = PostListSerializer.Meta.fields + ("body", "comments_count")
+
+    def get_comments_count(self, obj) -> int:
+        return obj.comments.filter(is_approved=True).count()

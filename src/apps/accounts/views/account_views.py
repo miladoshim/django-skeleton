@@ -1,3 +1,5 @@
+import logging
+
 from apps.accounts.services.session_service import SessionService
 from apps.financial.services.wallet_service import WalletService
 from utils.logger import logger
@@ -39,6 +41,7 @@ from apps.accounts.models import (
 
 ####### Start Dashboard #############
 
+logger = logging.getLogger(__name__)
 
 class DashboardView(LoginRequiredMixin, TemplateView):
     template_name = "accounts/dashboard.html"
@@ -48,6 +51,56 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         return context
 
 
+class ProfileEditView(LoginRequiredMixin, BaseFormView):
+    template_name = "accounts/setting.html"
+    success_url = reverse_lazy("apps.accounts:dashboard_setting")
+    form_class = UserAccountEditForm
+
+    def get_extra_context(self):
+        return {
+            "page_title": "ویرایش حساب کاربری",
+            "breadcrumb": make_breadcrumb(
+                ("حساب کاربری", "apps.accounts:dashboard_index"),
+            ),
+        }
+
+    def get(self, request):
+        form = self.form_class(
+            user=request.user, initial=self._initial_data(request.user)
+        )
+        return self.render(request=request, form=form)
+
+    def post(self, request):
+        form = self.form_class(request.POST, request.FILES, user=request.user)
+        if not form.is_valid():
+            return self.handle_invalid_form(request, form)
+
+        ok, msg = AccountService().update_profile(
+            request.user, cleaned_data=form.cleaned_data
+        )
+        if not ok:
+            messages.error(request, msg)
+            return self.render(request, form)
+
+        messages.success(request, msg)
+        return self.render(
+            request, self.form_class(user=request.user, initial=form.cleaned_data)
+        )
+
+    @staticmethod
+    def _initial_data(user) -> dict:
+        profile = user.profile
+        return {
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+            "email": user.email,
+            "mobile": user.mobile,
+            "bio": profile.bio,
+            "gender": profile.gender,
+            "site": profile.site,
+            "instagram": profile.instagram,
+        }
+        
 class DashboardSettingView(LoginRequiredMixin, View):
 
     template_name = "accounts/setting.html"
@@ -159,13 +212,22 @@ class DashboardChangePasswordView(LoginRequiredMixin, FormView):
 
 class UserProfileView(DetailView):
     model = User
-    template_name = "accounts/profile/overview.html"
+    template_name = "accounts/profile.html"
     context_object_name = "profile"
-    slug_field = "username"
-    slug_url_kwarg = "username"
 
-    def get_queryset(self):
-        return User.objects.filter(is_active=True)
+    def get_object(self, queryset=None):
+        return get_object_or_404(
+            User.objects.select_related("meta"),
+            username=self.kwargs.get("username"),
+            is_active=True,
+        )
+
+    def get_context_data(self, **kwargs):
+        profile = self.object
+        return {
+            **super().get_context_data(**kwargs),
+            "is_own_profile": self.request.user == profile,
+        }
 
 
 class UserProfilePostsView(View):

@@ -5,6 +5,7 @@ from django.utils import timezone
 from django.core.validators import validate_email
 from django.core.exceptions import ValidationError
 from django.db import models
+from .constants import OTPVerifyResult
 
 
 class UserManager(BaseUserManager):

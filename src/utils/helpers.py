@@ -2,22 +2,30 @@ import hashlib
 import os
 import pathlib
 import uuid
+from decimal import ROUND_HALF_UP
 from uuid import uuid4
 import functools
 from django.core.cache import cache
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
-from django.urls import reverse
-from django.contrib.sites.models import Site
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django_redis import get_redis_connection
 from django.core.validators import FileExtensionValidator
+from django.db.models.expressions import Decimal
 from django.utils.text import slugify
-from persian_tools import digits, separator
+from persian_tools import digits,  separator
 from PIL import Image, ImageDraw, ImageFont
-from rest_framework.views import exception_handler
 from rest_framework_simplejwt.tokens import RefreshToken
 
+
+
+
+def form_errors_to_messages(request, form):
+    from django.contrib import messages
+    for field, errors in form.errors.items():
+        label = form.fields[field].label or field
+        for error in errors:
+            messages.error(request, f"{label}: {error}")
+            
 
 def image_folder(instance, filename):
     return "photos/{}.webp".format(uuid.uuid4().hex)
@@ -90,22 +98,21 @@ def invalidate_pattern(pattern, connection="default"):
     if keys:
         conn.delete(*keys)
 
-
-def get_user_ip_address(request):
-    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-    if x_forwarded_for:
-        ip = x_forwarded_for.split(",")[0]
-    else:
-        ip = request.META.get("REMOTE_ADDR")
-    return ip
-
-
-def get_user_agent(request):
-    http_user_agent = request.META.get("HTTP_USER_AGENT")
-    if http_user_agent:
-        return http_user_agent
-    else:
+    
+def get_client_ip(request) -> str | None:
+    if request is None:
         return None
+    x_forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
+    if x_forwarded:
+        return x_forwarded.split(",")[0].strip()
+    return request.META.get("REMOTE_ADDR")
+
+
+def get_user_agent(request) -> str | None:
+    if request is None:
+        return None
+    return request.META.get("HTTP_USER_AGENT", "")[:500]
+
 
 
 def cache_view(timeout=60 * 15, vary_on_user=True):
@@ -128,21 +135,6 @@ def cache_view(timeout=60 * 15, vary_on_user=True):
         return wrapper
 
     return decorator
-
-
-# def print_sql(queryset: QuerySet):
-#     formatted = format(str(queryset.query), reindent=True)
-#     print(highlight(formatted, PostgresLexer(), TerminalFormatter()))
-
-
-# def get_current_users():
-#     active_sessions = Session.objects.filter(expire_date__gte=timezone.now())
-#     user_id_list = []
-#     for session in active_sessions:
-#         data = session.get_decoded()
-#         user_id_list.append(data.get('_auth_user_id', None))
-#     # Query all logged in users based on id list
-#     return User.objects.filter(id__in=user_id_list)
 
 
 class Helpers:
@@ -187,42 +179,20 @@ class Helpers:
         file_extension = filename[filename.rfind(".") :]
         return f"{hash_name}{file_extension}"
 
-    @staticmethod
-    def get_user_ip(request):
-        ip_address = request.META.get("HTTP_X_FORWARDED_FOR")
-        if ip_address:
-            ip_address = ip_address.split(",")[0]
-        else:
-            ip_address = request.META.get("REMOTE_ADDR")
-
+   
     @staticmethod
     def image_ext_validator():
         return FileExtensionValidator(["png", "jpg", "jpeg"])
 
 
-def custom_exception_handler(exc, context):
-    # Call REST framework's default exception handler first,
-    # to get the standard error response.
-    response = exception_handler(exc, context)
 
-    # Now add the HTTP status code to the response.
-    if response is not None:
-        response.data["status_code"] = response.status_code
-
-    return response
-
-
-def get_real_ip_addr(request):
-
-    real_ip = request.META.get("REAL_IP")
-    remote_addr = request.META.get("REMOTE_ADDR")
-    if real_ip:
-        ip = real_ip
-    elif remote_addr:
-        ip = remote_addr
+def calculate_tax(self):
+    if self.pk and self.orderitems.exists():  # type: ignore
+        subtotal = sum(item.get_total_price_item() for item in self.orderitems.all())  # type: ignore
     else:
-        ip = request.META.get("REAL_IP")
-    return ip
+        subtotal = int(self.total_price)  # تبدیل صریح به Decimal
+    tax_rate = Decimal("0.09")
+    return (subtotal * tax_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def generate_unique_uuid():

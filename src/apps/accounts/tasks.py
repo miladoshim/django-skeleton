@@ -1,3 +1,4 @@
+import logging
 from django.db import transaction
 from django.utils import timezone
 from datetime import timedelta
@@ -6,6 +7,7 @@ from celery import shared_task
 from apps.core.services.sms_service import Kavenegar
 from .models import OtpRequest, User
 
+logger = logging.getLogger(__name__)
 
 @shared_task
 def users_count():
@@ -16,11 +18,13 @@ def users_count():
 @shared_task(bind=True, max_retries=3)
 def send_welcome_message(receiver: str):
     new_user = User.objects.filter("username" == receiver)
+    pass
 
 
 @shared_task(bind=True, max_retries=3)
 def send_login_message(receiver: str):
     user = User.objects.get(mobile=receiver)
+    pass
 
 
 @shared_task
@@ -40,33 +44,31 @@ def delete_user_account(user: User):
 def send_activation_email(email: str):
     pass
 
+@shared_task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=5,
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    retry_backoff_max=60,
+    retry_jitter=True,
+    acks_late=True,
+    ignore_result=True,
+)
+def send_otp_code(self, receiver: str, otp: str) -> bool:
+    Kavenegar.send_otp(receptor=receiver, otp=otp)
+    logger.info("OTP sent | receiver=%s | task_id=%s", receiver, self.request.id)
 
-@shared_task(bind=True)
-def send_otp_password(self, receiver: str, otp: str):
-    try:
-        print("--------OTPCode---------")
-        print(otp)
-        print("--------OTPCode---------")
-
-        # Kavenegar.send_otp(receptor=receiver, otp=otp)
-    except Exception as exc:
-        print(f"Exception : {str(exc)}")
-        raise self.retry(exc, countdown=5)
 
 
 @shared_task
-def cleanup_expired_otp_requests():
-    now = timezone.now()
+def cleanup_expired_otp():
+    count = OtpRequest.delete_expired()
+    if count:
+        print(f"🧹 {count} OTP قدیمی پاکسازی شد")
+        logger.info("Cleaned up %s expired OTPs", count)
 
-    with transaction.atomic():
-        query = Q(expired_at__lt=now) | Q(created_at__lt=now - timedelta(days=1))
-
-        deleted_count = OtpRequest.objects.filter(query).delete()[0]
-
-        if deleted_count:
-            print(f"🧹 {deleted_count} OTP قدیمی پاکسازی شد")
-
-        return deleted_count
+    return count
 
 
 @shared_task

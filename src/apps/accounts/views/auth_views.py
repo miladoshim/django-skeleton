@@ -39,8 +39,8 @@ from apps.accounts.forms import (
     UserOtpForm,
     UserOtpVerifyForm,
 )
-from apps.accounts.services.auth_service import AuthService
-from apps.accounts.services.social_auth__service import SocialAuthService
+from apps.accounts.services.auth_service2 import AuthService
+from apps.accounts.services.social_auth_service import SocialAuthService
 from apps.accounts.tasks import send_otp_password
 from apps.accounts.models import OtpChannel, OtpRequest, SocialAccount, User
 from utils.decorators import anonymous_required

@@ -1,197 +1,92 @@
-from datetime import datetime
-from typing import Optional, List, Dict, Any
-from django.db import transaction
-from django.core.paginator import Paginator
-from django.contrib.auth import get_user_model
-from django.db.models import Q, QuerySet
-from django.core.exceptions import PermissionDenied
-from django.utils.text import slugify
-from hitcount.models import HitCount
-from hitcount.views import HitCountMixin
-from apps.blog.models import Post
+import logging
+from django.db.models import Count, Q
 from apps.core.services.base_service import BaseService
-from utils.enums import PublishStatusChoice
+from apps.core.services.hit_count_service import HitCountService
+from apps.blog.models import Post
+from apps.core.constants import PublishStatusChoice
 
-User = get_user_model()
+
+logger = logging.getLogger("apps.services.post_service")
 
 
 class PostService(BaseService):
     model = Post
-    MAX_TITLE_LENGTH = 200
-    MIN_CONTENT_LENGTH = 10
 
-    def list_public_posts(
-        self,
-        category: Optional[str] = None,
-        search: Optional[str] = None,
-        page: int = 1,
-        page_size: int = 10,
-    ) -> Dict[str, Any]:
-
-        queryset = self.get_queryset()
-
-        if category:
-            queryset = queryset.filter(category__slug=category)
-
-        if search:
-            queryset = queryset.filter(
-                Q(title__icontains=search)
-                | Q(short_description__icontains=search)
-                | Q(body__icontains=search)
-            )
-
-        queryset = queryset.order_by("-created_at")
-
-        paginator = Paginator(queryset, page_size)
-        posts = paginator.get_page(page)
-
-        return {
-            "items": posts.object_list,
-            "total": paginator.count,
-            "page": page,
-            "page_size": page_size,
-            "total_pages": paginator.num_pages,
-            "has_next": posts.has_next(),
-            "has_previous": posts.has_previous(),
-        }
-
-    def get_user_posts(
-        self,
-        user,
-        published_status: Optional[int] = PublishStatusChoice.PUBLISHED,
-        category: Optional[str] = None,
-        search: Optional[str] = None,
-        page: int = 1,
-        page_size: int = 10,
-    ) -> Dict[str, Any]:
-
-        queryset = self.get_queryset().filter(published_status=published_status)
-
-        if category:
-            queryset = queryset.filter(category__slug=category)
-
-        if search:
-            queryset = queryset.filter(
-                Q(title__icontains=search)
-                | Q(short_description__icontains=search)
-                | Q(body__icontains=search)
-            )
-
-        if user and not user.is_staff:
-            queryset = queryset.filter(Q(author=user))
-
-        queryset = queryset.order_by("-created_at")
-
-        paginator = Paginator(queryset, page_size)
-        posts = paginator.get_page(page)
-
-        return {
-            "items": posts.object_list,
-            "total": paginator.count,
-            "page": page,
-            "page_size": page_size,
-            "total_pages": paginator.num_pages,
-            "has_next": posts.has_next(),
-            "has_previous": posts.has_previous(),
-        }
-
-    def get_post_detail(
-        self,
-        request,
-        post_slug: str,
-    ) -> Optional[Post]:
-        queryset = self.get_queryset()
-
-        post = queryset.filter(slug=post_slug).first()
-        if post:
-            hit_count = HitCount.objects.get_for_object(post)
-            HitCountMixin.hit_count(request, hit_count)
-
-        return post
-
-    @transaction.atomic
-    def create_post(
-        self,
-        title: str,
-        content: str,
-        author: User,
-        category_id: Optional[int] = None,
-        tags: Optional[List[str]] = None,
-    ) -> Post:
-
-        if len(title) > self.MAX_TITLE_LENGTH:
-            raise ValueError(
-                f"عنوان نمیتواند بیشتر از {self.MAX_TITLE_LENGTH} کاراکتر باشد"
-            )
-
-        if len(content) < self.MIN_CONTENT_LENGTH:
-            raise ValueError(f"محتوا حداقل باید {self.MIN_CONTENT_LENGTH} کاراکتر باشد")
-
-        base_slug = slugify(title)
-        slug = base_slug
-        counter = 1
-        while Post.objects.filter(slug=slug).exists():
-            slug = f"{base_slug}-{counter}"
-            counter += 1
-
-        post = self.model.objects.create(
-            title=title,
-            content=content,
-            author=author,
-            slug=slug,
-            category_id=category_id,
+    def get_queryset(self):
+        return (
+            super()
+            .get_queryset()
+            .select_related("author", "category")
+            .prefetch_related("tags")
         )
 
-        if tags:
-            post.tags.add(*tags)
-
-        return post
-
-    @transaction.atomic
-    def update_post(
-        self,
-        post: Post,
-        user: User,
-        **validated_data,
-    ) -> Post:
-
-        if post.author != user and not user.is_staff:
-            raise PermissionDenied("شما اجازه ویرایش این پست را ندارید")
-
-        if "title" in validated_data:
-            validated_data["slug"] = slugify(validated_data["title"])
-
-        return self.update(post, **validated_data)
-
-    @transaction.atomic
-    def publish_post(self, post: Post, user: User) -> Post:
-        if not user.has_perm("blog.can_publish_post"):
-            raise PermissionDenied("شما مجوز انتشار پست را ندارید")
-
-        post.published_status = PublishStatusChoice.PUBLISHED
-        post.published_at = datetime.now()
-        post.save(update_fields=["published_status", "published_at"])
-        return post
-
-    @transaction.atomic
-    def unpublish_post(self, post: Post, user: User) -> Post:
-        if post.author != user and not user.is_staff:
-            raise PermissionDenied("شما اجازه لغو انتشار را ندارید")
-
-        post.published_status = PublishStatusChoice.DRAFT
-        post.save(update_fields=["published_status"])
-        return post
-
-    def get_popular_posts(self, limit: int = 5) -> QuerySet:
+    def published(self):
         return (
             self.get_queryset()
-            .filter(published_status=PublishStatusChoice.PUBLISHED)
-            .order_by("-views_count", "-likes_count")[:limit]
+            .filter(
+                published_status=PublishStatusChoice.PUBLISHED,
+            )
+            .annotate(
+                comments_count=Count("comments", filter=Q(comments__is_approved=True))
+            )
+            .order_by("-created_at")
         )
 
-    def add_like(self, post: Post, user: User) -> bool:
-        if user in post.likes.all():
-            post.likes.remove(user)
-            return False
-        post.likes.add(user)
-        return True
+    def published_count(self):
+        return self.model.objects.filter(
+            published_status=PublishStatusChoice.PUBLISHED,
+        ).count()
+
+    def list(self, *, category=None, tag=None, author=None, search=None):
+        qs = self.published()
+
+        if category:
+            qs = qs.filter(category__slug=category)
+        if tag:
+            qs = qs.filter(tags__slug=tag)
+
+        if author:
+            qs = qs.filter(author__username=author)
+        if search:
+            qs = qs.filter(
+                Q(title__icontains=search)
+                | Q(excerpt__icontains=search)
+                | Q(content__icontains=search)
+            )
+
+        return qs.distinct()
+
+    def get_by_slug(self, slug, *, hit=True):
+        post = self.published().filter(slug=slug).first()
+        if post and hit and self.request:
+            self._increment_hits(post)
+
+        return post
+
+
+    def related(self, post, limit=4):
+        return (
+            self.published().filter(category=post.category).exclude(pk=post.pk)[:limit]
+        )
+
+    def popular(self, limit=8):
+        return self.published().order_by("-views_count")[:limit]
+
+    def recent(self, limit=8):
+        return self.published()[:limit]
+
+    def create(self, *, tags=None, **data):
+        post = super().create(**data)
+        if tags:
+            post.tags.set(tags)
+        return post
+
+    def update(self, instance, *, tags=None, **data):
+        post = super().update(instance, **data)
+        if tags is not None:
+            post.tags.set(tags)
+        return post
+
+    @staticmethod
+    def _increment_hits(post):
+        HitCountService.increment(post)

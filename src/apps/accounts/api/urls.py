@@ -1,5 +1,5 @@
 from django.urls import path
-from apps.accounts.api.accounts_views import (
+from apps.accounts.api.views.accounts_views import (
     FollowStatsAPIView,
     FollowStatusAPIView,
     FollowersListAPIView,
@@ -11,7 +11,7 @@ from apps.accounts.api.accounts_views import (
     UserChangePasswordAPIView,
     UserProfileUpdateAPIView,
 )
-from .auth_views import (
+from .views.auth_views import (
     SocialLoginAPIView,
     UserEmailRegisterView,
     UserLoginAPIView,

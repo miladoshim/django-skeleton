@@ -23,23 +23,6 @@ class EmailMobileUsernameBackend(ModelBackend):
             return user
 
         return None
-    
-        try:
-            user = User.objects.filter(
-                Q(email__iexact=identifier)
-                | Q(mobile__iexact=identifier)
-                | Q(username__iexact=identifier)
-            ).first()
-        except User.DoesNotExist:
-            return None
-        except User.MultipleObjectsReturned:
-            return None
-
-        print(user.email, password)
-        if user and user.check_password(password):
-            # user.register_login_attempt(success=True)
-            return user
-        return None
 
     def user_can_authenticate(self, user):
         is_active = getattr(user, "is_active", True)
@@ -59,3 +42,20 @@ class EmailMobileUsernameBackend(ModelBackend):
                 return user
 
         return User.objects.filter(username__iexact=identifier).first()
+
+
+class MobileAuthBackend(ModelBackend):
+    def authenticate(self, request, mobile=None, password=None, **kwargs):
+        try:
+            user = User.objects.get(mobile=mobile)
+            if user.check_password(password):
+                return user
+            return None
+        except User.DoesNotExist:
+            return None
+
+    def get_user(self, user_id):
+        try:
+            return User.objects.get(pk=user_id)
+        except User.DoesNotExist:
+            return None

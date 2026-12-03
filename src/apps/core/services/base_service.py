@@ -6,13 +6,23 @@ from django.db.models import QuerySet
 class BaseService:
     model = None
     queryset = None
+    requires_model = True
 
     def __init__(self, user=None, request=None):
+        if self.requires_model and self.model is None:
+            raise NotImplementedError(
+                f"{type(self).__name__} باید `model` تعریف کنه "
+                f"یا `requires_model = False` بذاره."
+            )
         self.user = user
         self.request = request
 
     def get_queryset(self) -> QuerySet:
         if self.queryset is None:
+            if self.model is None:
+                raise NotImplementedError(
+                    f"{type(self).__name__} نه `model` داره نه `queryset`."
+                )
             return self.model.objects.all()
         return self.queryset
 
@@ -26,22 +36,25 @@ class BaseService:
         except self.model.DoesNotExist:
             return None
 
+    @transaction.atomic
     def create(self, **data) -> Any:
         return self.model.objects.create(**data)
 
-    def update(self, instance, **data) -> Any:
+    @transaction.atomic
+    def update(self, instance, **data):
+        model_fields = {f.name for f in instance._meta.concrete_fields}
+        update_fields = []
         for field, value in data.items():
             setattr(instance, field, value)
-        instance.save()
+            if field in model_fields:
+                update_fields.append(field)
+        instance.save(update_fields=update_fields or None)
         return instance
 
     @transaction.atomic
     def delete(self, instance) -> bool:
         instance.delete()
         return True
-
-    def get_or_create(self, **kwargs):
-        return self.model.objects.get_or_create(**kwargs)
 
     def count(self, **filters) -> int:
         return self.get_queryset().filter(**filters).count()

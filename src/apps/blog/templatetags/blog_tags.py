@@ -12,11 +12,25 @@ def total_posts():
 
 
 @register.simple_tag
+def latest_posts(count=8):
+    return Post.published.order_by("-created_at")[:count]
+
+@register.simple_tag
 def get_most_commented_posts(count=8):
     return Post.published.annotate(total_comments=Count("comments")).order_by(
         "-total_comments"
     )[:count]
 
+def number_of_posts(for_today=False):
+    if for_today:
+        today = datetime.date.today()
+        return Post.published.filter(
+            created_at__year=today.year,
+            created_at__month=today.month,
+            created_at__day=today.day,
+        ).count()
+
+    return Post.published.count()
 
 @register.filter(name="isNew")
 def is_new_post(value):
